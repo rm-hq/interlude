@@ -338,6 +338,35 @@ old_log = hand(["T♠", "9♦"], ["T♥", "7♣"])
 old_log.update(result="win", log=[["hard 19 vs 10", "h", "s"]])  # saved before reasons were kept
 assert il.coach(old_log).splitlines()[1].endswith("chart: stand")
 
+# every game scales to 43% of the terminal's height and fits its width
+seen = {}
+for cols, rows in ((40, 16), (80, 24), (120, 40), (200, 60), (360, 96)):
+    il.set_size([cols, rows])
+    seen[cols] = {game: il.scale(game) for game in il.SAMPLE}
+    for game, k in seen[cols].items():
+        for board in il.SAMPLE[game]():
+            lines = board.splitlines()
+            assert max(len(il.visible(line)) for line in lines[:-1]) <= cols - 2 or k == 0, (cols, game)
+            assert len(lines) <= rows * il.BUDGET or k == 0, (cols, game, len(lines))
+assert seen[40]["blackjack"] == 0 and seen[360]["blackjack"] >= 4 and seen[360]["wordle"] >= 2 and seen[360]["hangman"] >= 2
+assert all(seen[a][g] <= seen[b][g] for a, b in ((40, 80), (80, 120), (120, 200), (200, 360)) for g in il.SAMPLE)
+il.set_size([40, 16])
+assert il.cards_art(["T♠", "A♥"], hidden={1}) == [" [10♠] [░░]"]  # one-line cards in a small window
+assert il.visible(il.blackjack_inline(hand(["T♠", "6♦"], ["T♥", "7♣"])).splitlines()[1]) == " DEALER 10 + ?  [10♥] [░░]"
+il.set_size([360, 96])
+big_card = il.cards_art(["T♠"])
+assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 4
+assert len(il.big("BUST!")) > 2 and il.wordle_frames({"answer": "crane", "guesses": ["slate", "crane"]})  # banners grow; frames still draw
+assert il.hangman_figure(6)[0].lstrip().startswith("┌────") and len(il.hangman_figure(6)) == 5 * il.scale("hangman") + 1
+il.write_json(f"{il.DATA}/state.json", {"active": "blackjack", "blackjack": hand(["T♠", "6♦"], ["T♥", "7♣"])})
+sys.argv = ["interlude.py", "redraw", "360", "96"]
+tall = run(il.redraw, {})
+assert len(tall.splitlines()) <= 96 * il.BUDGET and len(tall.splitlines()) > 20  # a resize redraws the board to fit
+sys.argv = ["interlude.py", "mod", ".!", "80", "24"]
+assert "cards left" in run(il.mod, {})
+il.SIZE = None  # back to the default size for the rest
+il.SCALES.clear()
+
 # time kept in the session adds up through the day and starts over the next
 s = {}
 assert il.add_kept(s, 90, "2026-12-01") == 2

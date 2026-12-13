@@ -80,7 +80,7 @@ nudge and kept total appear; a turn with no move adds nothing.
 Not checked: `tsc` type-check (not installed), Apple Terminal looks, the first turn of a session (the band
 was empty there while tmux's focus-events notice showed; likely that notice, not the mod).
 Downsides told to the user: mod API is new and may break on updates, TypeScript plus Python,
-the band takes up to 16 rows (blackjack).
+the band takes up to 43% of the terminal's height (see Scaling).
 
 - **Blackjack rework (2026-12-13):** a table is `{chips, hands: [{cards, bet, result}], at, dealer, deck, result, won, log}`;
   `blackjack_upgrade` converts saves with the old `player` key. Rules: single deck, dealer stands on 17, peeks for a natural
@@ -97,6 +97,17 @@ the band takes up to 16 rows (blackjack).
   goes edge-on and turns (`flip`). Solved: the row hops tile by tile (drawn as two lines), shimmers, SOLVED! is typed in green.
   Lost after six: the board greys, shakes, the answer is typed into red tiles and flashes, and stays red at rest. A guess that
   is not five letters is typed, crossed out with red ✗ tiles and shaken off (`wordle_miss_frames`).
+
+- **Scaling (2026-12-13):** every game is drawn to fit the terminal: its tallest everyday board (`SAMPLE`) takes at
+  most `BUDGET` = 43% of the rows and fits the columns. `scale(game)` tries 0-8 and keeps the largest that fits:
+  0 = one-line cards `[10♠]`, hand on its label's line, one-cell Wordle tiles; 1 = the classic look (also the default with
+  no size: tests, the statusline, the settings-hook fallback); from 2 cards are 4k+1 wide with 2k+1 face rows, Wordle tiles
+  4k-1 wide and 2k-1 tall with a blank line between rows, the gallows stretches k times, block letters grow (k+1)//2 times
+  (`grow` doubles half-block pixels). The mod reads `e.viewport` (columns, rows) in `ui.render`, passes it as
+  `interlude.py mod <command> <columns> <rows>`, and on a size change runs `interlude.py redraw <columns> <rows>` to
+  redraw the board at rest. Engine note: a change of height alone does not re-render the band, so the size is as of the
+  last width change. A split blackjack table is taller than the sample and may pass 43%. Widths count every character
+  as one cell; terminals that draw ♠♥♦♣ or block glyphs double-width (some CJK locales) will look wider.
 
 ## Rules from the user
 

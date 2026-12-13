@@ -22,6 +22,54 @@ COMMAND = re.compile(r"^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coac
 GAMES = ("wordle", "blackjack", "hangman")
 BET = 10
 OVER = "game over, .new for another"
+BUDGET = 0.43  # share of the terminal's height a game may take
+SIZE = None  # (columns, rows) of the terminal, from the mod; None draws the default size (scale 1)
+FORCE = None  # the scale being tried while fitting
+SCALES = {}  # game -> scale chosen for SIZE; one process serves one size
+
+
+def visible(text):
+    return re.sub(r"\033\[[\d;]*m", "", text)
+
+
+def scale(game):
+    """How big to draw `game`: the largest scale (0 one-line cards and one-letter tiles, 1 the classic look, each step
+    up bigger) at which its tallest everyday boards fit in BUDGET of the terminal's height and in its width."""
+    global FORCE
+    if FORCE is not None:
+        return FORCE
+    if SIZE is None:
+        return 1
+    if game not in SCALES:
+        cols, rows = SIZE
+        best = 0
+        for k in range(1, 9):
+            FORCE = k
+            boards = [b.splitlines() for b in SAMPLE[game]()]
+            FORCE = None
+            # the last line is a footer of hints, which may wrap
+            if not all(len(b) <= rows * BUDGET and max(len(visible(line)) for line in b[:-1]) <= cols - 2 for b in boards):
+                break
+            best = k
+        SCALES[game] = best
+    return SCALES[game]
+
+
+def set_size(args):
+    """The terminal's columns and rows as the mod passes them; ignored when missing or zero (not measured yet)."""
+    global SIZE
+    try:
+        cols, rows = int(args[0]), int(args[1])
+    except (IndexError, ValueError):
+        return
+    if cols > 0 and rows > 0:
+        SIZE = (cols, rows)
+        SCALES.clear()
+
+
+def hjoin(blocks, gap=" "):
+    """Multi-line blocks side by side."""
+    return "\n".join(gap.join(parts) for parts in zip(*(b.split("\n") for b in blocks)))
 
 
 def words(lo, hi):
@@ -90,7 +138,17 @@ HOT = "\033[97;41m"  # white on red: a guess that does not count, the answer aft
 
 
 def tile(code, c=" "):
-    return f"{code} {c.upper()} {PLAIN}"
+    """A letter on its coloured tile: one cell at scale 0, three at 1, then taller and wider (lines joined by \\n)."""
+    k = scale("wordle")
+    if k <= 1:
+        return f"{code}{' ' * k}{c.upper()}{' ' * k}{PLAIN}"
+    w, h = 4 * k - 1, 2 * k - 1
+    return "\n".join(f"{code}{(c.upper() if r == h // 2 else ' '):^{w}}{PLAIN}" for r in range(h))
+
+
+def gap_tile():
+    """Empty space the size of a tile."""
+    return "\n".join(" " * len(visible(line)) for line in tile("").split("\n"))
 
 
 def wordle_tail(g):
@@ -112,13 +170,13 @@ def wordle_render(g):
 def wordle_row(guess, answer, flipped=5, edge=None, dim=False):
     """One guess, each letter on its coloured tile; tiles from `flipped` on are still blank, tile `edge` is mid-turn."""
     marks = wordle_score(guess, answer)
-    return " ".join(tile(TILE["x"], "─") if i == edge else tile(TILE["x" if dim else m], c) if i < flipped else tile(BLANK, c)
-                    for i, (c, m) in enumerate(zip(guess, marks)))
+    return hjoin([tile(TILE["x"], "─") if i == edge else tile(TILE["x" if dim else m], c) if i < flipped else tile(BLANK, c)
+                  for i, (c, m) in enumerate(zip(guess, marks))])
 
 
 def typed(letters, code=BLANK):
     """A row being typed: the letters so far, then empty tiles up to five."""
-    return " ".join([*(tile(code, c) for c in letters), *[tile(BLANK)] * (5 - len(letters))])
+    return hjoin([*(tile(code, c) for c in letters), *[tile(BLANK)] * (5 - len(letters))])
 
 
 def wordle_lost(g):
@@ -134,8 +192,9 @@ def wordle_inline(g, last=None, tail=None, extra=None, dim=False, banner=None):
     if extra is None and wordle_lost(g):
         extra = typed(g["answer"], HOT)
     if banner is None:
-        banner = big("SOLVED!", lambda i: "1;92") if wordle_solved(g) else []
-    return "\n".join(["WORDLE", *rows, *([extra] if extra else []), *banner, tail or wordle_tail(g)])
+        banner = big("SOLVED!", lambda i: "1;92", "wordle") if wordle_solved(g) else []
+    body = ("\n\n" if scale("wordle") >= 2 else "\n").join([*rows, *([extra] if extra else [])])  # tall tiles need air
+    return "\n".join(["WORDLE", *([body] if body else []), *banner, tail or wordle_tail(g)])
 
 
 def wordle_frames(g):
@@ -150,21 +209,21 @@ def wordle_frames(g):
     if wordle_solved(g):
         green = [tile(TILE["g"], c) for c in guess]
         for k in range(5):  # each tile hops up in turn
-            up = " ".join(t if i == k else "   " for i, t in enumerate(green))
-            down = " ".join("   " if i == k else t for i, t in enumerate(green))
+            up = hjoin([t if i == k else gap_tile() for i, t in enumerate(green)])
+            down = hjoin([gap_tile() if i == k else t for i, t in enumerate(green)])
             frames.append([wordle_inline(g, last=f"{up}\n{down}", tail=" ", banner=[]), 90, "win" if k == 0 else None])
         for f in range(6):
-            shine = " ".join(f"\033[{SHIMMER_CODES[(i + f) % 6]};42m {c.upper()} {PLAIN}" for i, c in enumerate(guess))
+            shine = hjoin([tile(f"\033[{SHIMMER_CODES[(i + f) % 6]};42m", c) for i, c in enumerate(guess)])
             frames.append([wordle_inline(g, last=shine, tail=" ", banner=[]), 90, None])
         word = "SOLVED!"
-        return frames + [[wordle_inline(g, tail=GOOD.format(word[:k]) + "▌", banner=big(word[:k], lambda i: "1;92")), 90, None]
+        return frames + [[wordle_inline(g, tail=GOOD.format(word[:k]) + "▌", banner=big(word[:k], lambda i: "1;92", "wordle")), 90, None]
                          for k in range(1, len(word) + 1)]
     if not wordle_lost(g):
         return frames
     grey = wordle_inline(g, dim=True, extra="")
     frames += [[grey, 250, "miss"], *shake(grey, None)]
     frames += [[wordle_inline(g, dim=True, extra=typed(answer[:k], HOT)), 130, "type"] for k in range(1, 6)]
-    plain = " ".join(tile(BLANK, c) for c in answer)
+    plain = hjoin([tile(BLANK, c) for c in answer])
     frames += [[wordle_inline(g, dim=True, extra=typed(answer, HOT) if f % 2 == 0 else plain), 150, None if f else "lose"]
                for f in range(7)]
     return frames
@@ -174,7 +233,7 @@ def wordle_miss_frames(g, guess, why="five letters, e.g. .?crane"):
     """A guess that does not count (not five letters, or not a word): typed in, crossed out in red, shaken off."""
     guess = guess[:8]
     frames = [[wordle_inline(g, extra=typed(guess[:k]), tail=" "), 80, "type"] for k in range(1, len(guess) + 1)]
-    crossed = wordle_inline(g, extra=" ".join(tile(HOT, "✗") for _ in guess), tail=RED.format(f"✗ {why}"))
+    crossed = wordle_inline(g, extra=hjoin([tile(HOT, "✗") for _ in guess]), tail=RED.format(f"✗ {why}"))
     return frames + [[crossed, 200, "miss"], *shake(crossed, None), [crossed, 300, None]]
 
 
@@ -221,7 +280,16 @@ def hangman_render(g):
 def hangman_figure(wrong, red=None):
     """The gallows, gaining head, body, left arm, right arm, left leg, right leg per miss; part `red` in red."""
     p = [(RED.format(c) if i == red else c) if i < wrong else " " for i, c in enumerate("O|/\\/\\")]
-    return ["  ┌───┐", f"  │   {p[0]}", f"  │  {p[2]}{p[1]}{p[3]}", f"  │  {p[4]} {p[5]}", "  │", "══╧══"]
+    lines = [list("  ┌───┐"), [*"  │   ", p[0]], [*"  │  ", p[2], p[1], p[3]], [*"  │  ", p[4], " ", p[5]], list("  │"), list("══╧══")]
+    m = max(1, scale("hangman"))
+    fill = {"─": "─", "═": "═", "┌": "─", "╧": "═"}  # what carries a cell on to its right
+    down = {"│": "│", "┌": "│", "┐": "│"}  # what carries a cell on below it: the post and the rope
+    out = []
+    for n, tokens in enumerate(lines):  # each cell m wide; each line but the base m tall
+        out.append("".join(t + fill.get(visible(t), " ") * (m - 1) for t in tokens))
+        if n < len(lines) - 1:
+            out += ["".join((t if visible(t) == "|" else down.get(visible(t), " ")) + " " * (m - 1) for t in tokens).rstrip()] * (m - 1)
+    return out
 
 
 def hangman_cells(g, glow=(), tint=None):
@@ -573,32 +641,66 @@ BIG = {  # two rows of half blocks per letter, for the big moments
 }
 
 
-def big(word, code=lambda i: "1"):
-    """`word` as two rows of block letters, letter i coloured by the SGR code code(i)."""
-    return [" " + " ".join(f"\033[{code(i)}m{BIG[c][row]}{PLAIN}" for i, c in enumerate(word)) for row in (0, 1)]
+HALF = {"█": (1, 1), "▀": (1, 0), "▄": (0, 1), " ": (0, 0)}  # a cell's top and bottom pixel
+CELL = {pixels: c for c, pixels in HALF.items()}
 
 
-BANNER = {  # a finished single hand shows its result big
-    "bust": big("BUST!", lambda i: "1;91"), "lose": big("LOSE", lambda i: "1;91"), "win": big("WIN", lambda i: "1;92"),
-    "blackjack": big("BLACKJACK", lambda i: SHIMMER_CODES[i % 6]),
+def grow(glyph, b):
+    """A two-row glyph b times bigger: each half-cell pixel becomes b by b."""
+    px = [[HALF[c][half] for c in glyph[row]] for row in (0, 1) for half in (0, 1)]
+    px = [[p for p in line for _ in range(b)] for line in px for _ in range(b)]
+    return ["".join(CELL[(top, bottom)] for top, bottom in zip(px[r], px[r + 1])) for r in range(0, len(px), 2)]
+
+
+def big(word, code=lambda i: "1", game="blackjack"):
+    """`word` in block letters, letter i coloured by the SGR code code(i); 2 rows, more as `game` is drawn bigger."""
+    b = max(1, (scale(game) + 1) // 2)
+    glyphs = [grow(BIG[c], b) for c in word]
+    return [" " + (" " * b).join(f"\033[{code(i)}m{g[row]}{PLAIN}" for i, g in enumerate(glyphs)) for row in range(2 * b)]
+
+
+def result_banner(result):
+    """A finished single hand's result in block letters; none for a push."""
+    if result == "blackjack":
+        return big("BLACKJACK", lambda i: SHIMMER_CODES[i % 6])
+    words = {"bust": ("BUST!", "1;91"), "lose": ("LOSE", "1;91"), "win": ("WIN", "1;92")}
+    return big(words[result][0], lambda i: words[result][1]) if result in words else []
+
+
+SAMPLE = {  # each game's tallest everyday boards: fitted once per size so a game keeps one size
+    "blackjack": lambda: [blackjack_inline({"chips": 100, "hands": [{"cards": ["T♠", "2♦", "3♣", "4♥"], "bet": 10, "result": "bust"}],
+                                            "at": 0, "dealer": ["Q♥", "7♣", "A♠"], "deck": [], "result": "bust", "won": 0, "log": []})],
+    "wordle": lambda: [wordle_inline({"answer": "crane", "guesses": ["slate"] * 6}),
+                       wordle_inline({"answer": "crane", "guesses": ["slate"] * 5 + ["crane"]})],
+    "hangman": lambda: [hangman_inline({"word": "planetary", "tried": "qxwvuz"})],
 }
 
 
 def cards_art(cards, hidden=(), motion=None):
-    """Cards side by side as five text rows, those at `hidden` face down; hearts and diamonds in red.
-    `motion` = (pad, width) draws the last card on its way in: `pad` spaces from its place, 0-5 wide."""
-    rows = [""] * 5
+    """Cards side by side, those at `hidden` face down; hearts and diamonds in red. At scale 0 a card is one cell
+    group like [10♠]; from scale 1 a box 4k+1 wide with 2k+1 rows of face. `motion` = (pad, width) draws the last card
+    on its way in: `pad` spaces from its place and 0-5 wide, both as at scale 1."""
+    k = scale("blackjack")
+    W, H = 4 * k + 1, 2 * k + 1
+    rows = [""] * (1 if k == 0 else H + 2)
     for i, c in enumerate(cards):
         pad, w = motion if motion and i == len(cards) - 1 else (0, 5)
-        if w < 5:
-            face = [("░" if i in hidden else " ") * w] * 3
-        elif i in hidden:
-            face = ["░░░░░"] * 3
+        rank, suit = ("10" if c[0] == "T" else c[0]), c[1]
+        pip = RED.format(suit) if suit in "♥♦" else suit
+        if k == 0:
+            face = "░░" if i in hidden else rank + pip
+            card = ["[" + (face if w == 5 else "░" * (w // 2)) + "]"]
         else:
-            rank, suit = ("10" if c[0] == "T" else c[0]), c[1]
-            pip = RED.format(suit) if suit in "♥♦" else suit
-            face = [f"{rank:<5}", f"  {pip}  ", f"{rank:>5}"]
-        card = ["┌" + "─" * w + "┐", *(f"│{f}│" for f in face), "└" + "─" * w + "┘"]
+            pad, w = pad * W // 5, w * W // 5
+            if w < W:
+                face = [("░" if i in hidden else " ") * w] * H
+            elif i in hidden:
+                face = ["░" * W] * H
+            else:
+                face = [" " * W] * H
+                face[0], face[-1] = f"{rank:<{W}}", f"{rank:>{W}}"
+                face[H // 2] = " " * ((W - 1) // 2) + pip + " " * (W // 2)
+            card = ["┌" + "─" * w + "┐", *(f"│{f}│" for f in face), "└" + "─" * w + "┘"]
         rows = [r + (" " if r else "") + " " * pad + part for r, part in zip(rows, card)]
     return [f" {r}" for r in rows]
 
@@ -624,11 +726,18 @@ def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=N
         hidden = {*hidden, len(cards) - 1} if move[3] else hidden
         return hidden, cards_art(cards, hidden, move[1:3])
 
+    k = scale("blackjack")
+
+    def section(label, art_rows):
+        # at scale 0 a hand sits on its label's line
+        return [f" {label}  {art_rows[0].strip()}"] if k == 0 else [" " + label, *art_rows]
+
     hidden, dealer_rows = art("dealer", dealer, {1} if hide else set())
     shown = [c for i, c in enumerate(dealer) if i not in hidden]
     total = dtotal or (f"{hand_value(shown)} + ?" if len(shown) < len(dealer) else hand_value(dealer))
-    rows = [f"═══════ BLACKJACK ═══════ chips {chips} · bet {sum(h['bet'] for h in g['hands'])}",
-            " " + DEALER.format(f"DEALER {total}"), *dealer_rows]
+    bet = sum(h["bet"] for h in g["hands"])
+    head = f"BLACKJACK · chips {chips} · bet {bet}" if k == 0 else f"═══════ BLACKJACK ═══════ chips {chips} · bet {bet}"
+    rows = [head, *section(DEALER.format(f"DEALER {total}"), dealer_rows)]
     for i, cards in enumerate(hands):
         hidden, hand_rows = art(i, cards, set())
         value = hand_value([c for j, c in enumerate(cards) if j not in hidden])
@@ -637,14 +746,15 @@ def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=N
         else:
             mark = f" · {result_word(g['hands'][i]['result'])}" if over else " ◂" if i == g["at"] else ""
             label = YOU.format(f"YOU hand {i + 1} · {value}") + mark
-        rows += [" " + label, *hand_rows]
+        rows += section(label, hand_rows)
     if not footer:
         moves = "\033[2m.?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
         words = " / ".join(result_word(h["result"]) for h in g["hands"]) if over else ""
         footer = f"{words} · chips {chips} · .?d deal · .coach" if over else moves + PLAIN
     if banner is None:
-        banner = BANNER.get(g["hands"][0]["result"], []) if over and len(g["hands"]) == 1 else []
-    return "\n".join([*rows, *banner, "═" * 25, footer])
+        banner = result_banner(g["hands"][0]["result"]) if over and len(g["hands"]) == 1 else []
+    rail = "═" * (max(len(visible(r)) for r in rows) if k >= 2 else 25)
+    return "\n".join([*rows, *banner, rail, footer])
 
 
 def arrive(g, row, steps, **kw):
@@ -881,12 +991,24 @@ def animate(before, after, cmd, reply):
 
 
 def mod():
-    """A dot-command from the Claude Code mod (argv[2]); prints, as JSON, the frames its band plays."""
+    """A dot-command from the Claude Code mod (argv[2]), the terminal's columns and rows after it; prints, as JSON,
+    the frames its band plays, drawn to fit that terminal."""
+    set_size(sys.argv[3:])
     match = COMMAND.match(sys.argv[2] if len(sys.argv) > 2 else "")
     if match:
         before = read_json(f"{DATA}/state.json") or {}
         reply = play(match.group(1), flash=False)  # the band shows the whole reply, nothing to flash
         print(json.dumps(animate(before, read_json(f"{DATA}/state.json"), match.group(1).lower(), reply)))
+
+
+def redraw():
+    """The open game's board at rest for a terminal of argv[2] columns and argv[3] rows, after a resize; prints
+    nothing with no game open. Changes nothing saved."""
+    set_size(sys.argv[2:])
+    state = read_json(f"{DATA}/state.json") or {}
+    name = state.get("active")
+    if name:
+        print(INLINE[name](state[name]))
 
 
 def estimate_cmd():
@@ -971,7 +1093,7 @@ def statusline():
 
 if __name__ == "__main__":
     entry = {"prompt": prompt_hook, "stop": stop_hook, "statusline": statusline, "mod": mod,
-             "estimate": estimate_cmd, "kept": kept_cmd}.get(sys.argv[1] if len(sys.argv) > 1 else "")
+             "estimate": estimate_cmd, "kept": kept_cmd, "redraw": redraw}.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if not entry:
-        sys.exit("usage: interlude.py prompt | stop | statusline | mod <command> | estimate <chars> | kept <seconds>")
+        sys.exit("usage: interlude.py prompt | stop | statusline | mod <command> [columns rows] | redraw <columns> <rows> | estimate <chars> | kept <seconds>")
     entry()

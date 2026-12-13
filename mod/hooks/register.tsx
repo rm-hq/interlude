@@ -52,9 +52,12 @@ let played = false
 // the frames still to show of the last move's animation; a new move cuts them short
 let frameTimers: Timer[] = []
 
+// the terminal's size as the band last saw it; interlude.py draws each game to fit it
+let view = { columns: 0, rows: 0 }
+
 // interlude.py owns the rules, the saved games and the animation frames; the band shows them in turn
 const play = async ($: Engine, cmd: string) => {
-  const { failed, out } = await python($, ['mod', cmd])
+  const { failed, out } = await python($, ['mod', cmd, String(view.columns), String(view.rows)])
   const f = await read($, focus)
   played ||= Boolean(f.startedAt && !f.doneAt)
   frameTimers.forEach(t => t.cancel())
@@ -82,6 +85,16 @@ const play = async ($: Engine, cmd: string) => {
       frameTimers.push($.clock.after(at, () => void show()))
     }
     at += ms
+  }
+}
+
+// After a resize the open game is drawn again at the new size
+const redraw = async ($: Engine) => {
+  const { out } = await python($, ['redraw', String(view.columns), String(view.rows)])
+  if (out) {
+    frameTimers.forEach(t => t.cancel())
+    frameTimers = []
+    await update($, board, () => out)
   }
 }
 
@@ -203,6 +216,14 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const text = await read($, board)
     const line = focusLine(await read($, focus), Boolean(text))
+    const vp = e.viewport
+
+    if (vp && (vp.columns !== view.columns || vp.rows !== view.rows)) {
+      view = { columns: vp.columns, rows: vp.rows }
+      if (text) {
+        void redraw($ as unknown as Engine)
+      }
+    }
 
     if (e.props.hasSurvey || (!text && !line)) {
       return next(e)
