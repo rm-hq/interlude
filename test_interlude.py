@@ -364,7 +364,12 @@ assert il.cards_art(["T♠", "A♥"], hidden={1}) == [" [10♠] [░░]"]  # on
 assert il.visible(il.blackjack_inline(hand(["T♠", "6♦"], ["T♥", "7♣"])).splitlines()[1]) == " DEALER 10 + ?  [10♥] [░░]"
 il.set_size([360, 96])
 big_card = il.cards_art(["T♠"])
-assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 4
+assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 6
+assert "10" not in "".join(big_card) and "█" in "".join(big_card)  # the rank and suit are drawn in block pixels, not text
+assert il.RED.format(il.font_lines("A", 1)[0])[:5] in "".join(il.cards_art(["A♥"]))  # red suits draw red
+assert all(len(set(len(l) for l in il.font_lines(ch, 1))) == 1 for ch in il.FONT)  # every glyph is a clean block
+assert "█" in il.tile(il.TILE["g"], "a") and len(il.tile(il.TILE["g"], "a").split("\n")) == 2 * il.scale("wordle") - 1
+assert il.letter_size() == 2 and len(il.hangman_cells({"word": "planet", "tried": "p"}).split("\n")) == 5  # big letters
 assert len(il.big("BUST!")) > 2 and il.wordle_frames({"answer": "crane", "guesses": ["slate", "crane"]})  # banners grow; frames still draw
 assert il.figure_size() == 2 and len(il.hangman_figure(6)) == 14 and "╭───╮" in il.visible(il.hangman_figure(6)[2])
 assert il.figure_strokes(2) == [(5, 11), (6, 10), (7, 9)]  # the left arm draws out from the shoulder

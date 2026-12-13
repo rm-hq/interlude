@@ -67,6 +67,64 @@ def set_size(args):
         SCALES.clear()
 
 
+# A 3x5 pixel font (M, W and the suits 5 wide), drawn with half blocks: card ranks and suits, Wordle and Hangman letters.
+FONT = {
+    "A": ".#.|#.#|###|#.#|#.#", "B": "##.|#.#|##.|#.#|##.", "C": ".##|#..|#..|#..|.##", "D": "##.|#.#|#.#|#.#|##.",
+    "E": "###|#..|##.|#..|###", "F": "###|#..|##.|#..|#..", "G": ".##|#..|#.#|#.#|.##", "H": "#.#|#.#|###|#.#|#.#",
+    "I": "###|.#.|.#.|.#.|###", "J": "..#|..#|..#|#.#|.#.", "K": "#.#|#.#|##.|#.#|#.#", "L": "#..|#..|#..|#..|###",
+    "M": "#...#|##.##|#.#.#|#...#|#...#", "N": "#..#|##.#|#.##|#..#|#..#", "O": ".#.|#.#|#.#|#.#|.#.",
+    "P": "##.|#.#|##.|#..|#..", "Q": ".#.|#.#|#.#|##.|.##", "R": "##.|#.#|##.|#.#|#.#", "S": ".##|#..|.#.|..#|##.",
+    "T": "###|.#.|.#.|.#.|.#.", "U": "#.#|#.#|#.#|#.#|###", "V": "#.#|#.#|#.#|#.#|.#.",
+    "W": "#...#|#...#|#.#.#|##.##|#...#", "X": "#.#|#.#|.#.|#.#|#.#", "Y": "#.#|#.#|.#.|.#.|.#.", "Z": "###|..#|.#.|#..|###",
+    "0": "###|#.#|#.#|#.#|###", "1": "#|#|#|#|#", "2": "##.|..#|.#.|#..|###", "3": "##.|..#|.#.|..#|##.",
+    "4": "#.#|#.#|###|..#|..#", "5": "###|#..|##.|..#|##.", "6": ".##|#..|###|#.#|###", "7": "###|..#|.#.|.#.|.#.",
+    "8": "###|#.#|###|#.#|###", "9": "###|#.#|###|..#|##.",
+    "♠": "..#..|.###.|#####|..#..|.###.", "♥": ".#.#.|#####|#####|.###.|..#..", "♦": "..#..|.###.|#####|.###.|..#..",
+    "♣": "..#..|#.#.#|#####|#.#.#|..#..",
+    "_": "...|...|...|...|###", "✗": "#.#|#.#|.#.|#.#|#.#", "─": "...|...|###|...|...", " ": "...|...|...|...|...",
+}
+
+
+def font_lines(text, g):
+    """`text` in the pixel font, each pixel g by g, as lines of half blocks; letters one pixel apart."""
+    grids = [FONT[ch].split("|") for ch in text]
+    rows = [".".join(grid[r] for grid in grids) for r in range(5)]
+    px = [[int(c == "#") for c in row for _ in range(g)] for row in rows for _ in range(g)]
+    if len(px) % 2:
+        px.append([0] * len(px[0]))
+    return ["".join(CELL[pair] for pair in zip(px[r], px[r + 1])) for r in range(0, len(px), 2)]
+
+
+def card_face(rank, suit, W, H):
+    """A big card's face: the rank top left and the suit bottom right, both in block pixels, red for hearts and diamonds."""
+    g = max(1, (W - 1) // 10)  # a "10" and a suit are 5 pixels each: both fit side by side
+    rk, st = font_lines(rank, g), font_lines(suit, g)
+    face = []
+    for r in range(H):
+        left = rk[r] if r < len(rk) else " " * len(rk[0])
+        right = st[r - (H - len(st))] if r >= H - len(st) else " " * len(st[0])
+        line = left + " " * (W - len(left) - len(right)) + right
+        face.append(RED.format(line) if suit in "♥♦" else line)
+    return face
+
+
+def letter_size():
+    """How big Hangman draws its letters: in block pixels beside the medium and large figures, else as text."""
+    return {1: 1, 2: 2}.get(figure_size(), 0)
+
+
+def spell(cells, gap=" "):
+    """Letters (each maybe wrapped in a colour code) as text, or in block pixels keeping each one's colour."""
+    g = letter_size()
+    if not g:
+        return gap.join(cells)
+    blocks = []
+    for s in cells:
+        code = re.match(r"(?:\033\[[\d;]*m)*", s).group()
+        blocks.append("\n".join(f"{code}{line}{PLAIN}" if code else line for line in font_lines(visible(s), g)))
+    return hjoin(blocks, " " * g)
+
+
 def hjoin(blocks, gap=" "):
     """Multi-line blocks side by side."""
     return "\n".join(gap.join(parts) for parts in zip(*(b.split("\n") for b in blocks)))
@@ -143,7 +201,10 @@ def tile(code, c=" "):
     if k <= 1:
         return f"{code}{' ' * k}{c.upper()}{' ' * k}{PLAIN}"
     w, h = 4 * k - 1, 2 * k - 1
-    return "\n".join(f"{code}{(c.upper() if r == h // 2 else ' '):^{w}}{PLAIN}" for r in range(h))
+    g = max(1, min((w - 2) // 5, 2 * h // 5))  # the letter in block pixels, as big as the tile allows
+    lines = font_lines(c.upper(), g) if c.upper() in FONT else [c.upper()]
+    top = (h - len(lines)) // 2
+    return "\n".join(f"{code}{(lines[r - top] if top <= r < top + len(lines) else ''):^{w}}{PLAIN}" for r in range(h))
 
 
 def gap_tile():
@@ -389,14 +450,14 @@ def hangman_figure(wrong, red=None, drawn=None):
 def hangman_cells(g, glow=(), tint=None):
     """The word row: tried letters shown, `glow` positions lit green, a lost word's missing letters in red."""
     lost = hangman_lives(g) <= 0
-    return " ".join(
+    return spell([
         GLOW.format(c.upper()) if i in glow
         else tint(i, c.upper()) if tint
         else LETTER.format(c.upper()) if c in g["tried"]
         else RED.format(c.upper()) if lost
         else "\033[2m_" + PLAIN
         for i, c in enumerate(g["word"])
-    )
+    ])
 
 
 def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None, drawn=None):
@@ -411,7 +472,7 @@ def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None, dra
         rows = [f"{TITLE.format('HANGMAN')}  {word}", *figure]
     else:
         rows = [TITLE.format("HANGMAN"), *figure, word]
-    rows += [*([RED.format(f"✗ {wrong.upper()}")] if wrong else []), tail or f"\033[{mood}m{hangman_tail(g)}{PLAIN}"]
+    rows += [*([RED.format(f"✗ {wrong.upper()}") if not letter_size() else spell([RED.format(c) for c in f"✗ {wrong.upper()}"], "")] if wrong else []), tail or f"\033[{mood}m{hangman_tail(g)}{PLAIN}"]
     return "\n".join(" " * shift + r for r in rows)
 
 
@@ -792,7 +853,7 @@ def cards_art(cards, hidden=(), motion=None):
     group like [10♠]; from scale 1 a box 4k+1 wide with 2k+1 rows of face. `motion` = (pad, width) draws the last card
     on its way in: `pad` spaces from its place and 0-5 wide, both as at scale 1."""
     k = scale("blackjack")
-    W, H = 4 * k + 1, 2 * k + 1
+    W, H = 4 * k + (1 if k <= 1 else 3), 2 * k + 1  # from scale 2 a little wider: the big rank and suit side by side
     rows = [""] * (1 if k == 0 else H + 2)
     for i, c in enumerate(cards):
         pad, w = motion if motion and i == len(cards) - 1 else (0, 5)
@@ -807,10 +868,12 @@ def cards_art(cards, hidden=(), motion=None):
                 face = [("░" if i in hidden else " ") * w] * H
             elif i in hidden:
                 face = ["░" * W] * H
-            else:
+            elif k == 1:
                 face = [" " * W] * H
                 face[0], face[-1] = f"{rank:<{W}}", f"{rank:>{W}}"
                 face[H // 2] = " " * ((W - 1) // 2) + pip + " " * (W // 2)
+            else:
+                face = card_face(rank, suit, W, H)
             card = ["┌" + "─" * w + "┐", *(f"│{f}│" for f in face), "└" + "─" * w + "┘"]
         rows = [r + (" " if r else "") + " " * pad + part for r, part in zip(rows, card)]
     return [f" {r}" for r in rows]

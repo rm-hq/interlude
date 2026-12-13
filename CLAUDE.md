@@ -116,6 +116,12 @@ the band takes up to 43% of the terminal's height (see Scaling).
 - **Hangman figure (2026-12-13):** a miss draws the new part in stroke by stroke (`figure_strokes`: top down, outward
   from the body), in red, then it blinks while the board shakes; a loss flashes the whole figure red and leaves it red.
 
+- **Pixel font (2026-12-13):** `FONT` is a 3x5 pixel font (A-Z, 0-9, ♠♥♦♣, `_`, `✗`; M, W and suits 5 wide) drawn by
+  `font_lines(text, g)` in half blocks, g pixels per pixel. From scale 2 card faces draw the rank top left and the suit bottom
+  right in it (`card_face`; cards are 4k+3 wide there so a "10" and a suit fit side by side), Wordle tiles draw their letter
+  in it, and Hangman spells the word and the misses in it beside the medium (g 1) and large (g 2) figures (`spell`).
+  Titles, labels and hint lines stay text.
+
 ## Rules from the user
 
 - Don't overwrite their statusline or hooks config without a backup; say how to roll back.
