@@ -12,7 +12,7 @@ const SGR = /\x1b\[([\d;]*)m/
 const FG: Record<string, string> = {
   '30': '#000000', '91': '#ff5f5f', '92': '#5fd75f', '93': '#ffd75f', '94': '#5f87ff', '95': '#d75fd7', '96': '#5fd7d7', '97': '#ffffff',
 }
-const BG: Record<string, string> = { '41': '#d70000', '42': '#5fd75f', '43': '#ffd75f', '100': '#808080' }
+const BG: Record<string, string> = { '41': '#d70000', '42': '#5fd75f', '43': '#ffd75f', '47': '#d0d0d0', '100': '#808080' }
 const BAR = 10
 
 const board = atom({ plugin: 'interlude', key: 'board' } as const, '')

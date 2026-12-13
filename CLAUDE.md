@@ -91,6 +91,12 @@ the band takes up to 16 rows (blackjack).
   DEALER is bold magenta, YOU bold cyan; a lost hand types BUST!/LOSE in red (`type` sound), flashes white on red (`ALARM`, BG 41
   in the mod) and shakes. A split table is 22 rows tall. Backup of the pre-rework files: `~/.claude/interlude/backup-20261213/`.
 
+- **Wordle rework (2026-12-13):** each letter sits on its tile (`tile`: green/yellow/grey background, `BLANK` light grey
+  before it turns, `HOT` white on red; BG 47 added to the mod). A guess is typed into blank tiles (`type`), then each tile
+  goes edge-on and turns (`flip`). Solved: the row hops tile by tile (drawn as two lines), shimmers, SOLVED! is typed in green.
+  Lost after six: the board greys, shakes, the answer is typed into red tiles and flashes, and stays red at rest. A guess that
+  is not five letters is typed, crossed out with red ✗ tiles and shaken off (`wordle_miss_frames`).
+
 ## Rules from the user
 
 - Don't overwrite their statusline or hooks config without a backup; say how to roll back.

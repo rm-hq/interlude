@@ -78,9 +78,12 @@ def wordle_move(g, arg):
 
 
 TILE = {"g": "\033[30;42m", "y": "\033[30;43m", "x": "\033[97;100m"}
+BLANK = "\033[30;47m"  # a tile typed in but not turned over yet
+HOT = "\033[97;41m"  # white on red: a guess that does not count, the answer after a loss
 
 
-SQUARE = {"g": "🟩", "y": "🟨", "x": "⬛"}
+def tile(code, c=" "):
+    return f"{code} {c.upper()} {PLAIN}"
 
 
 def wordle_tail(g):
@@ -99,35 +102,70 @@ def wordle_render(g):
     return " ".join(["WORDLE", *rows, wordle_tail(g)])
 
 
-def wordle_row(guess, answer, flipped=5):
-    """One guess as squares and letters; tiles from `flipped` on are not turned over yet."""
+def wordle_row(guess, answer, flipped=5, edge=None, dim=False):
+    """One guess, each letter on its coloured tile; tiles from `flipped` on are still blank, tile `edge` is mid-turn."""
     marks = wordle_score(guess, answer)
-    return "".join(SQUARE[m] if i < flipped else "⬜" for i, m in enumerate(marks)) + " " + guess.upper()
+    return " ".join(tile(TILE["x"], "─") if i == edge else tile(TILE["x" if dim else m], c) if i < flipped else tile(BLANK, c)
+                    for i, (c, m) in enumerate(zip(guess, marks)))
 
 
-def wordle_inline(g, last=None, tail=None):
-    """One guess per line for the chat, where colour codes may not survive; `last` and `tail` draw a frame."""
-    rows = [wordle_row(guess, g["answer"]) for guess in g["guesses"]]
+def typed(letters, code=BLANK):
+    """A row being typed: the letters so far, then empty tiles up to five."""
+    return " ".join([*(tile(code, c) for c in letters), *[tile(BLANK)] * (5 - len(letters))])
+
+
+def wordle_lost(g):
+    return len(g["guesses"]) >= 6 and not wordle_solved(g)
+
+
+def wordle_inline(g, last=None, tail=None, extra=None, dim=False):
+    """One row of tiles per guess; the arguments draw a frame: `last` replaces the newest row, `extra` adds a row
+    under the guesses (being typed, or the answer), `dim` greys every tile. A lost game shows the answer in red."""
+    rows = [wordle_row(guess, g["answer"], dim=dim) for guess in g["guesses"]]
     if last:
         rows[-1] = last
-    return "\n".join(["WORDLE", *rows, tail or wordle_tail(g)])
+    if extra is None and wordle_lost(g):
+        extra = typed(g["answer"], HOT)
+    return "\n".join(["WORDLE", *rows, *([extra] if extra else []), tail or wordle_tail(g)])
 
 
 def wordle_frames(g):
-    """Frames of [text, ms, sound] for the guess just made: the tiles turn one by one."""
+    """Frames of [text, ms, sound] for the guess just made: typed in, the tiles turn one by one, then a solved row
+    hops and shimmers, or a lost board greys and shakes while the answer is typed in red and flashes."""
     guess, answer = g["guesses"][-1], g["answer"]
-    frames = [[wordle_inline(g, last=wordle_row(guess, answer, k)), 150, "flip"] for k in range(1, 6)]
+    before = {**g, "guesses": g["guesses"][:-1]}
+    frames = [[wordle_inline(before, extra=typed(guess[:k])), 80, "type"] for k in range(1, 6)]
+    for k in range(5):
+        frames.append([wordle_inline(g, last=wordle_row(guess, answer, k, edge=k), tail=wordle_tail(before)), 70, None])
+        frames.append([wordle_inline(g, last=wordle_row(guess, answer, k + 1), tail=wordle_tail(before)), 110, "flip"])
     if wordle_solved(g):
-        for f in range(10):
-            letters = "".join(SHIMMER[(i + f) % len(SHIMMER)].format(c) for i, c in enumerate(guess.upper()))
-            tail = (f"✦ solved in {len(g['guesses'])} ✦" if f % 2 else f"✧ solved in {len(g['guesses'])} ✧") + " · .new"
-            frames.append([wordle_inline(g, last=SQUARE["g"] * 5 + " " + letters, tail=tail), 90, "win" if f == 0 else None])
-    elif len(g["guesses"]) >= 6:
-        # the answer is spelled out in red
-        for k in range(1, 6):
-            tail = "answer " + RED.format(answer[:k].upper()) + "·" * (5 - k)
-            frames.append([wordle_inline(g, tail=tail), 130, "lose" if k == 1 else None])
+        green = [tile(TILE["g"], c) for c in guess]
+        for k in range(5):  # each tile hops up in turn
+            up = " ".join(t if i == k else "   " for i, t in enumerate(green))
+            down = " ".join("   " if i == k else t for i, t in enumerate(green))
+            frames.append([wordle_inline(g, last=f"{up}\n{down}", tail=" "), 90, "win" if k == 0 else None])
+        for f in range(6):
+            shine = " ".join(f"\033[{SHIMMER_CODES[(i + f) % 6]};42m {c.upper()} {PLAIN}" for i, c in enumerate(guess))
+            frames.append([wordle_inline(g, last=shine, tail=" "), 90, None])
+        word = "SOLVED!"
+        return frames + [[wordle_inline(g, tail=GOOD.format(word[:k]) + "▌"), 70, None] for k in range(1, len(word) + 1)]
+    if not wordle_lost(g):
+        return frames
+    grey = wordle_inline(g, dim=True, extra="")
+    frames += [[grey, 250, "miss"], *shake(grey, None)]
+    frames += [[wordle_inline(g, dim=True, extra=typed(answer[:k], HOT)), 130, "type"] for k in range(1, 6)]
+    plain = " ".join(tile(BLANK, c) for c in answer)
+    frames += [[wordle_inline(g, dim=True, extra=typed(answer, HOT) if f % 2 == 0 else plain), 150, None if f else "lose"]
+               for f in range(7)]
     return frames
+
+
+def wordle_miss_frames(g, guess):
+    """A guess that is not five letters: typed in, crossed out in red, and the board shakes it off."""
+    guess = guess[:8]
+    frames = [[wordle_inline(g, extra=typed(guess[:k]), tail=" "), 80, "type"] for k in range(1, len(guess) + 1)]
+    crossed = wordle_inline(g, extra=" ".join(tile(HOT, "✗") for _ in guess), tail=RED.format("✗ five letters, e.g. .?crane"))
+    return frames + [[crossed, 200, "miss"], *shake(crossed, None), [crossed, 300, None]]
 
 
 # --- hangman ---
@@ -464,7 +502,8 @@ PLAIN = "\033[0m"
 RED = "\033[91m{}" + PLAIN
 GOOD = "\033[92m{}" + PLAIN
 GLOW = "\033[30;42m{}" + PLAIN  # a letter just found
-SHIMMER = tuple(f"\033[{n}m{{}}" + PLAIN for n in (91, 93, 92, 96, 94, 95))
+SHIMMER_CODES = (91, 93, 92, 96, 94, 95)
+SHIMMER = tuple(f"\033[{n}m{{}}" + PLAIN for n in SHIMMER_CODES)
 DEALER = "\033[1;95m{}" + PLAIN
 YOU = "\033[1;96m{}" + PLAIN
 ALARM = "\033[97;41m {} " + PLAIN  # white on red, for BUST flashing
@@ -752,7 +791,7 @@ def animate(before, after, cmd, reply):
     elif name == "wordle" and cmd.startswith("?") and old and len(new["guesses"]) > len(old["guesses"]):
         frames = wordle_frames(new)
     elif name == "wordle" and reply.startswith("guess five"):
-        frames = shake(wordle_inline(new), "miss")
+        frames = wordle_miss_frames(new, cmd[1:])
     elif name == "blackjack":
         frames = blackjack_frames(old, new, cmd)
     if after.get("mute"):

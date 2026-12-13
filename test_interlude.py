@@ -109,7 +109,8 @@ assert il.command(state, "?h").startswith("pick a game") and il.command(state, "
 assert il.command(state, "wordle").startswith("wordle on") and "6 left" in il.command(state, "wordle")
 state["wordle"]["answer"] = "crane"
 assert il.command(state, "?abc").startswith("guess five letters")
-assert il.command(state, "?slate") == "WORDLE\n⬛⬛🟩⬛🟩 SLATE\n5 left · .?guess"
+assert il.command(state, "?slate") == "WORDLE\n" + il.wordle_row("slate", "crane") + "\n5 left · .?guess"
+assert il.wordle_row("slate", "crane").startswith(il.tile(il.TILE["x"], "s") + " ")  # letters sit on their tiles
 assert il.command(state, "!") == "in the word: A E\nnot in it: L S T\nuntried: " + " ".join("BCDFGHIJKMNOPQRUVWXYZ")
 assert state["wordle"]["guesses"] == ["slate"]  # .! and .? change nothing
 for _ in range(5):
@@ -149,7 +150,8 @@ assert not os.path.exists(f"{il.DATA}/state.json")
 reply = json.loads(run(il.prompt_hook, {"session_id": "s1", "prompt": ".blackjack"}))
 assert reply["decision"] == "block" and reply["reason"].startswith(il.PLAIN + "blackjack on")
 assert f"\n{il.PLAIN}═══════ BLACKJACK" in reply["reason"]  # every line starts with a colour reset
-assert il.wordle_inline({"answer": "crane", "guesses": ["eerie"]}) == "WORDLE\n⬛⬛🟨⬛🟩 EERIE\n5 left · .?guess"
+assert il.wordle_inline({"answer": "crane", "guesses": ["eerie"]}).splitlines()[1].split(" ", 2)[:2] == ["\033[97;100m", "E"]
+assert il.tile(il.TILE["y"], "r") in il.wordle_inline({"answer": "crane", "guesses": ["eerie"]})
 assert json.loads(run(il.prompt_hook, {"session_id": "s1", "prompt": ".off"}))["reason"] == il.PLAIN + "game hidden"
 run(il.prompt_hook, {"session_id": "s1", "prompt": ".blackjack"})
 assert il.read_json(il.pending_path("s1"))["chars"] == 11  # a game command does not restart the clock
@@ -206,16 +208,29 @@ sys.argv = ["interlude.py", "mod", ".?z"]
 out = json.loads(run(il.mod, {}))
 assert not any(f[2] for f in out["frames"]) and len(out["frames"]) == 7
 
-# wordle tiles turn one by one; a bad guess shakes; a win shimmers
+# wordle: a guess is typed in, then the tiles turn one by one
 w = {"answer": "crane", "guesses": ["slate"]}
 frames = il.wordle_frames(w)
-assert len(frames) == 5 and all(f[2] == "flip" for f in frames) and "⬜⬜⬜⬜" in frames[0][0]
-assert il.wordle_frames({"answer": "crane", "guesses": ["crane"]})[-1][2] is None
-assert any(f[2] == "win" for f in il.wordle_frames({"answer": "crane", "guesses": ["crane"]}))
-assert il.wordle_frames({"answer": "crane", "guesses": ["slate"] * 6})[5][2] == "lose"
+assert [f[2] for f in frames] == ["type"] * 5 + [None, "flip"] * 5
+assert il.tile(il.BLANK, "s") in frames[0][0] and "SLATE" not in frames[0][0] and il.tile(il.BLANK) in frames[0][0]
+assert il.tile(il.TILE["x"], "─") in frames[5][0]  # the first tile mid-turn
+# a solved row hops tile by tile, shimmers, and SOLVED! is typed out
+frames = il.wordle_frames({"answer": "crane", "guesses": ["slate", "crane"]})
+hop = [f for f in frames if f[0].count("\n") == 4]  # the hopping row takes two lines
+assert len(hop) == 5 and hop[0][2] == "win" and hop[0][0].splitlines()[2].startswith(il.tile(il.TILE["g"], "c") + "    ")
+assert il.GOOD.format("SOLVED!") + "▌" in frames[-1][0] and frames[-1][2] is None
+# a sixth miss greys the board, shakes it, types the answer in red and flashes it
+frames = il.wordle_frames({"answer": "crane", "guesses": ["slate"] * 6})
+sounds = [f[2] for f in frames if f[2]]
+assert sounds[-7:] == ["miss", "type", "type", "type", "type", "type", "lose"]
+assert il.tile(il.TILE["g"], "a") not in frames[-1][0] and il.typed("crane", il.HOT) in frames[-1][0]
+assert il.typed("crane", il.HOT) in il.wordle_inline({"answer": "crane", "guesses": ["slate"] * 6})  # stays at rest
+# a guess that is not five letters is typed, crossed out in red, and shaken off
 il.write_json(f"{il.DATA}/state.json", {"active": "wordle", "wordle": {"answer": "crane", "guesses": []}})
 sys.argv = ["interlude.py", "mod", ".?abc"]
-assert len(json.loads(run(il.mod, {}))["frames"]) == 5  # four shake frames and the reply
+frames = json.loads(run(il.mod, {}))["frames"]
+assert [f[2] for f in frames[:4]] == ["type", "type", "type", "miss"] and il.tile(il.HOT, "✗") in frames[3][0]
+assert frames[-1][0].startswith("guess five letters")
 
 # blackjack: dealt card by card, a hit turns over, standing plays the dealer out and counts the chips
 b = {"chips": 90, "player": ["9♠", "7♥"], "dealer": ["T♣", "6♦"], "deck": ["5♠", "K♥", "2♣"], "result": ""}
