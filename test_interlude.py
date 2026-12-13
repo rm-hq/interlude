@@ -312,10 +312,19 @@ assert il.situation(hand(["8♠", "8♦"], ["T♥", "2♣"])) == "8s vs 10" and 
 # .coach grades each play this hand, or says what the chart wants next
 g = hand(["T♠", "6♦"], ["T♥", "7♣"], ["5♣"])
 il.blackjack_move(g, "s")
-assert g["log"] == [["hard 16 vs 10", "s", "h"]] and g["result"] == "lose"
-text = il.coach(g)
-assert il.RED.format("✗") in text and "you stand   chart hit" in text and text.endswith("0 of 1 by the book")
-assert il.coach(hand(["T♠", "2♦"], ["5♥", "7♣"])).endswith("→ hard 12 vs 5: chart says stand")
+assert g["log"][0][:3] == ["hard 16 vs 10", "s", "h"] and g["result"] == "lose"
+rows = il.coach(g).splitlines()
+assert rows[0] == "COACH · 0 of 1 by the book · next: .?d"  # the score and the next step come first
+assert rows[1] == il.RED.format("✗") + " hard 16 vs 10 · you stood · chart: hit"
+assert rows[2].startswith("  The chart says surrender here")  # 16 vs 10 is Rh: the reason names the fallback
+rows = il.coach(hand(["T♠", "2♦"], ["5♥", "7♣"])).splitlines()
+assert rows[0] == "COACH " + il.GOOD.format("▶ .?s  stand") + " · hard 12 vs 5" and "weak dealer card" in rows[1]
+assert "Only a 10-value card busts" in il.coach(hand(["T♠", "2♦"], ["2♥", "7♣"]))
+assert "Two 8s make 16" in il.coach(hand(["8♠", "8♦"], ["T♥", "7♣"]))
+assert "strong total" in il.coach(hand(["5♠", "6♦"], ["A♥", "7♣"])) and "No single card" in il.coach(hand(["5♠", "3♦"], ["A♥", "7♣"]))
+old_log = hand(["T♠", "9♦"], ["T♥", "7♣"])
+old_log.update(result="win", log=[["hard 19 vs 10", "h", "s"]])  # saved before reasons were kept
+assert il.coach(old_log).splitlines()[1].endswith("chart: stand")
 
 # time kept in the session adds up through the day and starts over the next
 s = {}

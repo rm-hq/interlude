@@ -378,7 +378,7 @@ def blackjack_move(g, arg):
         return "double only on your first two cards, with 10 chips to spare"
     if arg == "p" and not can_split(g):
         return "split only a first pair, once a hand, with 10 chips to spare"
-    g["log"].append([situation(g), arg, chart_play(g)])
+    g["log"].append([situation(g), arg, chart_play(g), chart_why(g)])
     hand = g["hands"][g["at"]]
     if arg == "p":
         g["chips"] -= BET
@@ -456,18 +456,56 @@ UP = ("2", "3", "4", "5", "6", "7", "8", "9", "T", "A")
 PLAY = {"h": "hit", "s": "stand", "x": "double", "p": "split"}
 
 
-def chart_play(g):
-    """The chart's move for the hand in play, as this table's rules allow it: no surrender, no doubling after a split."""
+def chart_code(g):
+    """The chart's cell for the hand in play."""
     cards, up = g["hands"][g["at"]]["cards"], g["dealer"][0][0]
     col = UP.index("T" if up in "JQK" else up)
     rank = "A" if cards[0][0] == "A" else str(card_value(cards[0]))
-    code = PAIRS[rank].split()[col] if can_split(g) and rank in PAIRS else ""
-    if not code:
-        total = hand_value(cards)
-        code = (SOFT[min(total, 20)] if is_soft(cards) else HARD[min(max(total, 7), 17)]).split()[col]
+    if can_split(g) and rank in PAIRS:
+        return PAIRS[rank].split()[col]
+    total = hand_value(cards)
+    return (SOFT[min(total, 20)] if is_soft(cards) else HARD[min(max(total, 7), 17)]).split()[col]
+
+
+def chart_play(g):
+    """The chart's move for the hand in play, as this table's rules allow it: no surrender, no doubling after a split."""
     double = "x" if can_double(g) else None
     return {"H": "h", "S": "s", "Dh": double or "h", "Ds": double or "s", "P": "p", "Ph": "h", "Pd": double or "h",
-            "Rh": "h", "Rs": "s"}[code]
+            "Rh": "h", "Rs": "s"}[chart_code(g)]
+
+
+def chart_why(g):
+    """One plain reason for the chart's move, in words; no odds are worked out here."""
+    cards, code, best = g["hands"][g["at"]]["cards"], chart_code(g), chart_play(g)
+    total, soft, up = hand_value(cards), is_soft(cards), card_value(g["dealer"][0])
+    dealer = "an ace" if up == 11 else f"a {up}"
+    if code in ("Rh", "Rs"):
+        return f"The chart says surrender here. This table has no surrender, so the chart's fallback is to {PLAY[best]}."
+    if code in ("Ph", "Pd"):
+        return f"The chart splits here only if you may double after a split. You can't here, so: {PLAY[best]}."
+    if best == "p":
+        if cards[0][0] == "A":
+            return "Two aces together are a weak 12. Split them: each ace starts its own hand toward 21."
+        if card_value(cards[0]) == 8:
+            return "Two 8s make 16, the hardest total to play. Split them into two hands that start from 8."
+        return f"The chart says two hands from {card_value(cards[0])} do better than one {total} against {dealer}. Split."
+    if best == "x":
+        if soft:
+            return f"One card can't bust a soft {total}, and {dealer} is a weak dealer card. Double: twice the bet, one card."
+        if total >= 10:
+            return f"{total} is a strong total to take one card on. Double: twice the bet, one card."
+        return f"{dealer.capitalize()} is a weak dealer card. Double on your {total}: twice the bet, one card."
+    if best == "h":
+        if soft:
+            return f"One card can't bust a soft {total}. Hit to make it better."
+        if total <= 11:
+            return f"No single card can bust {total}. Hit."
+        if up <= 6:  # only 12 against a 2 or 3 is a hit against a low card
+            return f"{dealer.capitalize()} isn't weak enough to wait on. Only a 10-value card busts your 12. Hit."
+        return f"{dealer.capitalize()} often ends on 17 or more, and {total} loses to that. Hit, even with the bust risk."
+    if soft or total >= 17:
+        return f"{'Soft ' if soft else ''}{total} is already a good hand. Stand."
+    return f"{dealer.capitalize()} is a weak dealer card: the dealer must draw to 17 and often busts. Stand and let that happen."
 
 
 def situation(g):
@@ -479,20 +517,28 @@ def situation(g):
     return f"{'soft' if is_soft(cards) else 'hard'} {hand_value(cards)} vs {up}"
 
 
+DID = {"h": "hit", "s": "stood", "x": "doubled", "p": "split"}
+
+
 def coach(g):
-    """Each decision this hand against the chart, and while the hand is live, the chart's next move."""
+    """While a hand is live: the chart's next move first, then why. After it: the score, then each play, with the
+    reason under any miss."""
     blackjack_upgrade(g)
-    rows = ["COACH · Wizard of Odds single-deck chart, dealer stands on soft 17"]
-    for where, did, best in g["log"]:
-        mark = GOOD.format("✓") if did == best else RED.format("✗")
-        rows.append(f"{mark} {where:<14} you {PLAY[did]:<6}  chart {PLAY[best]}")
+    right = sum(entry[1] == entry[2] for entry in g["log"])
+    score = f"{right} of {len(g['log'])} by the book"
     if not g["result"]:
-        rows.append(f"→ {situation(g)}: chart says {PLAY[chart_play(g)]}")
-    elif g["log"]:
-        right = sum(did == best for _, did, best in g["log"])
-        rows.append(f"{right} of {len(g['log'])} by the book")
-    else:
-        rows.append("no plays to grade this hand")
+        best = chart_play(g)
+        rows = [f"COACH {GOOD.format(f'▶ .?{best}  {PLAY[best]}')} · {situation(g)}", f"  {chart_why(g)}"]
+        return "\n".join(rows + ([f"  so far: {score}"] if g["log"] else []))
+    if not g["log"]:
+        return "COACH · no plays to grade this hand · next: .?d"
+    rows = [f"COACH · {score} · next: .?d"]
+    for where, did, best, *why in g["log"][-5:]:  # a hand rarely has more; the newest matter most
+        if did == best:
+            rows.append(f"{GOOD.format('✓')} {where} · you {DID[did]}")
+        else:
+            rows.append(f"{RED.format('✗')} {where} · you {DID[did]} · chart: {PLAY[best]}")
+            rows += [f"  {why[0]}"] if why else []
     return "\n".join(rows)
 
 
@@ -683,7 +729,7 @@ HELP = {
 
 def help_text(name):
     move, does, used, new = HELP[name]
-    rows = [(move, does), *([(".coach", "your plays against the basic-strategy chart")] if name == "blackjack" else []), (".!", used), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"),
+    rows = [(move, does), *([(".coach", "the chart's next move, or your plays graded (Wizard of Odds basic strategy)")] if name == "blackjack" else []), (".!", used), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"),
             (".wordle .blackjack .hangman", "switch game, each one is saved")]
     return "\n".join([f"{name.upper()} commands", *(f"{cmd}  {what}" for cmd, what in rows)])
 
