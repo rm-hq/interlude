@@ -102,12 +102,16 @@ the band takes up to 43% of the terminal's height (see Scaling).
   most `BUDGET` = 43% of the rows and fits the columns. `scale(game)` tries 0-8 and keeps the largest that fits:
   0 = one-line cards `[10♠]`, hand on its label's line, one-cell Wordle tiles; 1 = the classic look (also the default with
   no size: tests, the statusline, the settings-hook fallback); from 2 cards are 4k+1 wide with 2k+1 face rows, Wordle tiles
-  4k-1 wide and 2k-1 tall with a blank line between rows, the gallows stretches k times, block letters grow (k+1)//2 times
+  4k-1 wide and 2k-1 tall with a blank line between rows, Hangman picks one of three drawn figures (`FIGURES`: 6, 10,
+  14 rows, each with a part map so a body `│` is not coloured as wood), block letters grow (k+1)//2 times
   (`grow` doubles half-block pixels). The mod reads `e.viewport` (columns, rows) in `ui.render`, passes it as
   `interlude.py mod <command> <columns> <rows>`, and on a size change runs `interlude.py redraw <columns> <rows>` to
   redraw the board at rest. Engine note: a change of height alone does not re-render the band, so the size is as of the
   last width change. A split blackjack table is taller than the sample and may pass 43%. Widths count every character
   as one cell; terminals that draw ♠♥♦♣ or block glyphs double-width (some CJK locales) will look wider.
+
+- **Hangman figure (2026-12-13):** a miss draws the new part in stroke by stroke (`figure_strokes`: top down, outward
+  from the body), in red, then it blinks while the board shakes; a loss flashes the whole figure red and leaves it red.
 
 ## Rules from the user
 

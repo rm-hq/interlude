@@ -196,8 +196,10 @@ frames, sound = il.hangman_frames(g)
 assert sound == "hit" and len(frames) == 2  # one frame per copy of N
 assert frames[0][0].count(il.GLOW.format("N")) == 1 and frames[1][0].count(il.GLOW.format("N")) == 2
 frames, sound = il.hangman_frames({"word": "banana", "tried": "nz"})
-assert sound == "miss" and len(frames) == 6 and frames[0][0].startswith(" ")  # shaken right
-assert il.RED.format("O") in frames[0][0] and "O" not in frames[1][0]  # the head blinks
+assert sound == "miss" and len(frames) == 7 and il.RED.format("O") in frames[0][0]  # the head draws in (one cell here)
+assert frames[1][0].startswith(" ") and "O" not in frames[2][0]  # then blinks while the board shakes
+frames, _ = il.hangman_frames({"word": "banana", "tried": "nzx"})
+assert len(frames) == 7 and il.RED.format("|") in frames[0][0]  # the body draws in
 frames, sound = il.hangman_frames({"word": "banana", "tried": "nab"})
 assert sound == "win" and any("✦ solved ✦" in f[0] for f in frames)
 frames, sound = il.hangman_frames({"word": "banana", "tried": "acdefgh"})
@@ -215,7 +217,7 @@ sys.argv = ["interlude.py", "mod", ".mute"]
 assert "sound off" in run(il.mod, {})
 sys.argv = ["interlude.py", "mod", ".?z"]
 out = json.loads(run(il.mod, {}))
-assert not any(f[2] for f in out["frames"]) and len(out["frames"]) == 7
+assert not any(f[2] for f in out["frames"]) and len(out["frames"]) == 8
 
 # wordle: a guess is typed in, then the tiles turn one by one
 w = {"answer": "crane", "guesses": ["slate"]}
@@ -364,7 +366,12 @@ il.set_size([360, 96])
 big_card = il.cards_art(["T♠"])
 assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 4
 assert len(il.big("BUST!")) > 2 and il.wordle_frames({"answer": "crane", "guesses": ["slate", "crane"]})  # banners grow; frames still draw
-assert il.visible(il.hangman_figure(6)[0]).lstrip().startswith("┌────") and len(il.hangman_figure(6)) == 5 * il.scale("hangman") + 1
+assert il.figure_size() == 2 and len(il.hangman_figure(6)) == 14 and "╭───╮" in il.visible(il.hangman_figure(6)[2])
+assert il.figure_strokes(2) == [(5, 11), (6, 10), (7, 9)]  # the left arm draws out from the shoulder
+assert il.BODY.format("│") in il.hangman_figure(2)[5] and il.WOOD.format("│") in il.hangman_figure(2)[5]  # body and post differ
+for art, mask in il.FIGURES:  # each drawing and its part map line up cell for cell
+    assert [len(a) for a in art] == [len(m) for m in mask]
+    assert all((a == " ") == (m == " ") or m == "0" for line, mline in zip(art, mask) for a, m in zip(line, mline))
 il.write_json(f"{il.DATA}/state.json", {"active": "blackjack", "blackjack": hand(["T♠", "6♦"], ["T♥", "7♣"])})
 sys.argv = ["interlude.py", "redraw", "360", "96"]
 tall = run(il.redraw, {})

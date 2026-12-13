@@ -277,19 +277,109 @@ def hangman_render(g):
     return " · ".join(p for p in (f"HANGMAN {shown}", wrong and f"✗ {wrong}", hangman_tail(g)) if p)
 
 
-def hangman_figure(wrong, red=None):
-    """The gallows, gaining head, body, left arm, right arm, left leg, right leg per miss; part `red` in red."""
-    p = [(RED.format(c) if i == red else BODY.format(c)) if i < wrong else " " for i, c in enumerate("O|/\\/\\")]
-    lines = [list("  ┌───┐"), [*"  │   ", p[0]], [*"  │  ", p[2], p[1], p[3]], [*"  │  ", p[4], " ", p[5]], list("  │"), list("══╧══")]
-    m = max(1, scale("hangman"))
-    fill = {"─": "─", "═": "═", "┌": "─", "╧": "═"}  # what carries a cell on to its right
-    down = {"│": "│", "┌": "│", "┐": "│"}  # what carries a cell on below it: the post and the rope
+# Each figure: the drawing, then which miss draws each cell under it (0 head, 1 body, 2 left arm, 3 right arm,
+# 4 left leg, 5 right leg; "." the gallows, a space nothing). Small, medium, large; scale picks the one that fits.
+FIGURES = [
+    (["  ┌───┐",
+      "  │   O",
+      "  │  /|\\",
+      "  │  / \\",
+      "  │",
+      "══╧══"],
+     ["  .....",
+      "  .   0",
+      "  .  213",
+      "  .  4 5",
+      "  .",
+      "....."]),
+    (["  ┌─────┐",
+      "  │     │",
+      "  │    ( )",
+      "  │    /|\\",
+      "  │   / | \\",
+      "  │     |",
+      "  │    / \\",
+      "  │   /   \\",
+      "  │",
+      "══╧══════"],
+     ["  .......",
+      "  .     .",
+      "  .    000",
+      "  .    213",
+      "  .   2 1 3",
+      "  .     1",
+      "  .    4 5",
+      "  .   4   5",
+      "  .",
+      "........."]),
+    (["  ┌─────────┐",
+      "  │         │",
+      "  │       ╭───╮",
+      "  │       │   │",
+      "  │       ╰─┬─╯",
+      "  │        /│\\",
+      "  │       / │ \\",
+      "  │      /  │  \\",
+      "  │         │",
+      "  │        / \\",
+      "  │       /   \\",
+      "  │      /     \\",
+      "  │",
+      "══╧══════════"],
+     ["  ...........",
+      "  .         .",
+      "  .       00000",
+      "  .       0   0",
+      "  .       00000",
+      "  .        213",
+      "  .       2 1 3",
+      "  .      2  1  3",
+      "  .         1",
+      "  .        4 5",
+      "  .       4   5",
+      "  .      4     5",
+      "  .",
+      "............."]),
+]
+
+
+def figure_size():
+    k = scale("hangman")
+    return 0 if k <= 1 else 1 if k <= 3 else 2
+
+
+def figure_strokes(part):
+    """The cells of body part `part` in drawing order: top down, and outward from the body on each row."""
+    art, mask = FIGURES[figure_size()]
+    middle = art[0].index("┐")
+    cells = [(r, c) for r, line in enumerate(mask) for c, m in enumerate(line) if m == str(part)]
+    return sorted(cells, key=lambda rc: (rc[0], abs(rc[1] - middle)))
+
+
+def hangman_figure(wrong, red=None, drawn=None):
+    """The gallows and the first `wrong` body parts. Part `red` is red ("all": every part, -1: none); `drawn` lists
+    the cells of the newest part drawn so far while it draws in (all of it when None)."""
+    art, mask = FIGURES[figure_size()]
     out = []
-    for n, tokens in enumerate(lines):  # each cell m wide; each line but the base m tall
-        out.append("".join(t + fill.get(visible(t), " ") * (m - 1) for t in tokens))
-        if n < len(lines) - 1:
-            out += ["".join((t if visible(t) == "|" else down.get(visible(t), " ")) + " " * (m - 1) for t in tokens).rstrip()] * (m - 1)
-    return [re.sub("[┌─┐│═╧]+", lambda run: WOOD.format(run.group()), line) for line in out]
+    for r, (line, parts) in enumerate(zip(art, mask)):
+        runs = []  # [style, text]: neighbouring cells of one style share one colour code
+        for c, (ch, part) in enumerate(zip(line, parts)):
+            if part == ".":
+                style = WOOD
+            elif part == " ":
+                style = None
+            else:
+                n = int(part)
+                shown = n < wrong and (n != wrong - 1 or drawn is None or (r, c) in drawn)
+                style = "hidden" if not shown else RED if red == "all" or n == red else BODY
+            if style == "hidden":
+                style, ch = None, " "
+            if runs and runs[-1][0] == style:
+                runs[-1][1] += ch
+            else:
+                runs.append([style, ch])
+        out.append("".join(style.format(text) if style else text for style, text in runs))
+    return out
 
 
 def hangman_cells(g, glow=(), tint=None):
@@ -305,13 +395,14 @@ def hangman_cells(g, glow=(), tint=None):
     )
 
 
-def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None):
+def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None, drawn=None):
     """The board; the arguments draw one frame of an animation instead of the board at rest."""
     _, wrong = hangman_letters(g)
     misses = 6 - hangman_lives(g) if misses is None else misses
     lives = hangman_lives(g)
     mood = "92" if hangman_won(g) or lives >= 4 else "93" if lives >= 2 else "91"  # green, amber, red as lives run out
-    rows = [TITLE.format("HANGMAN"), *hangman_figure(misses, red), cells or hangman_cells(g)]
+    red = ("all" if lives <= 0 else None) if red is None else red  # a lost figure stays red
+    rows = [TITLE.format("HANGMAN"), *hangman_figure(misses, red, drawn), cells or hangman_cells(g)]
     rows += [*([RED.format(f"✗ {wrong.upper()}")] if wrong else []), tail or f"\033[{mood}m{hangman_tail(g)}{PLAIN}"]
     return "\n".join(" " * shift + r for r in rows)
 
@@ -324,7 +415,10 @@ def hangman_frames(g):
         misses = 6 - hangman_lives(g)
         # the new body part blinks red while the board shakes
         cells = hangman_cells(before)  # a losing miss keeps the word hidden until the reveal below
-        frames = [[hangman_inline(g, cells=cells, misses=misses - i % 2, red=misses - 1, shift=1 - i % 2), 90] for i in range(6)]
+        # the new part draws in stroke by stroke, then blinks red while the board shakes
+        strokes = figure_strokes(misses - 1)
+        frames = [[hangman_inline(g, cells=cells, misses=misses, red=misses - 1, drawn=strokes[:k]), 60] for k in range(1, len(strokes) + 1)]
+        frames += [[hangman_inline(g, cells=cells, misses=misses - i % 2, red=misses - 1, shift=1 - i % 2), 90] for i in range(6)]
         if hangman_lives(g) > 0:
             return frames, "miss"
         # then the missing letters appear one by one
@@ -333,6 +427,7 @@ def hangman_frames(g):
             shown = set(missing[:k])
             cells = hangman_cells(before, tint=lambda i, c: RED.format(c) if i in shown else c if word[i] in g["tried"] else "_")
             frames.append([hangman_inline(g, cells=cells), 120])
+        frames += [[hangman_inline(g, red=-1 if f % 2 else "all"), 160] for f in range(4)]  # the whole figure flashes red
         return frames, "lose"
     # each copy of the letter pops in green, left to right
     spots = [i for i, c in enumerate(word) if c == letter]
