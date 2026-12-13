@@ -77,11 +77,18 @@ assert il.hangman_move(g, "z") == "already tried z" and il.hangman_lives(g) == 5
 for c in "qxwvu":
     il.hangman_move(g, c)
 assert il.hangman_lives(g) == 0 and "it was planet" in il.hangman_render(g)
-assert il.hangman_figure(0)[1:4] == ["  │    ", "  │     ", "  │     "]
-assert il.hangman_figure(6)[1:4] == ["  │   O", "  │  /|\\", "  │  / \\"]
-assert il.hangman_figure(3)[2] == "  │  /| "  # body parts arrive in order
+def plain_lines(lines):
+    return [il.visible(line) for line in lines]
+
+
+assert plain_lines(il.hangman_figure(0)[1:4]) == ["  │    ", "  │     ", "  │     "]
+assert plain_lines(il.hangman_figure(6)[1:4]) == ["  │   O", "  │  /|\\", "  │  / \\"]
+assert il.visible(il.hangman_figure(3)[2]) == "  │  /| "  # body parts arrive in order
 board = il.hangman_inline({"word": "planet", "tried": "pz"}).splitlines()
-assert board[0] == "HANGMAN" and board[-3:] == ["P _ _ _ _ _", "✗ Z", "5 lives · .?letter"]
+assert plain_lines(board)[0] == "HANGMAN" and plain_lines(board)[-3:] == ["P _ _ _ _ _", "✗ Z", "5 lives · .?letter"]
+assert il.WOOD.format("┌───┐") in board[1] and il.BODY.format("O") in il.hangman_figure(1)[1]  # wood and figure in colour
+assert il.LETTER.format("P") in board[-3] and il.RED.format("✗ Z") == board[-2] and board[-1].startswith("\033[92m")
+assert il.hangman_inline({"word": "planet", "tried": "zxqwv"}).splitlines()[-1].startswith("\033[91m")  # one life: red
 
 # blackjack table
 art = il.cards_art(["T♠", "A♥"], hidden={1})
@@ -201,7 +208,7 @@ assert il.RED.format("B") in il.hangman_inline({"word": "banana", "tried": "acde
 il.write_json(f"{il.DATA}/state.json", {"active": "hangman", "hangman": {"word": "banana", "tried": ""}})
 sys.argv = ["interlude.py", "mod", ".?n"]
 out = json.loads(run(il.mod, {}))
-assert out["frames"][0][2] == "hit" and len(out["frames"]) == 3 and out["frames"][-1][0].startswith("HANGMAN")
+assert out["frames"][0][2] == "hit" and len(out["frames"]) == 3 and il.visible(out["frames"][-1][0]).startswith("HANGMAN")
 sys.argv = ["interlude.py", "mod", ".?n"]
 assert len(json.loads(run(il.mod, {}))["frames"]) == 1  # already tried: nothing to animate
 sys.argv = ["interlude.py", "mod", ".mute"]
@@ -357,7 +364,7 @@ il.set_size([360, 96])
 big_card = il.cards_art(["T♠"])
 assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 4
 assert len(il.big("BUST!")) > 2 and il.wordle_frames({"answer": "crane", "guesses": ["slate", "crane"]})  # banners grow; frames still draw
-assert il.hangman_figure(6)[0].lstrip().startswith("┌────") and len(il.hangman_figure(6)) == 5 * il.scale("hangman") + 1
+assert il.visible(il.hangman_figure(6)[0]).lstrip().startswith("┌────") and len(il.hangman_figure(6)) == 5 * il.scale("hangman") + 1
 il.write_json(f"{il.DATA}/state.json", {"active": "blackjack", "blackjack": hand(["T♠", "6♦"], ["T♥", "7♣"])})
 sys.argv = ["interlude.py", "redraw", "360", "96"]
 tall = run(il.redraw, {})

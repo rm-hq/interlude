@@ -279,7 +279,7 @@ def hangman_render(g):
 
 def hangman_figure(wrong, red=None):
     """The gallows, gaining head, body, left arm, right arm, left leg, right leg per miss; part `red` in red."""
-    p = [(RED.format(c) if i == red else c) if i < wrong else " " for i, c in enumerate("O|/\\/\\")]
+    p = [(RED.format(c) if i == red else BODY.format(c)) if i < wrong else " " for i, c in enumerate("O|/\\/\\")]
     lines = [list("  ┌───┐"), [*"  │   ", p[0]], [*"  │  ", p[2], p[1], p[3]], [*"  │  ", p[4], " ", p[5]], list("  │"), list("══╧══")]
     m = max(1, scale("hangman"))
     fill = {"─": "─", "═": "═", "┌": "─", "╧": "═"}  # what carries a cell on to its right
@@ -289,7 +289,7 @@ def hangman_figure(wrong, red=None):
         out.append("".join(t + fill.get(visible(t), " ") * (m - 1) for t in tokens))
         if n < len(lines) - 1:
             out += ["".join((t if visible(t) == "|" else down.get(visible(t), " ")) + " " * (m - 1) for t in tokens).rstrip()] * (m - 1)
-    return out
+    return [re.sub("[┌─┐│═╧]+", lambda run: WOOD.format(run.group()), line) for line in out]
 
 
 def hangman_cells(g, glow=(), tint=None):
@@ -298,9 +298,9 @@ def hangman_cells(g, glow=(), tint=None):
     return " ".join(
         GLOW.format(c.upper()) if i in glow
         else tint(i, c.upper()) if tint
-        else c.upper() if c in g["tried"]
+        else LETTER.format(c.upper()) if c in g["tried"]
         else RED.format(c.upper()) if lost
-        else "_"
+        else "\033[2m_" + PLAIN
         for i, c in enumerate(g["word"])
     )
 
@@ -309,8 +309,10 @@ def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None):
     """The board; the arguments draw one frame of an animation instead of the board at rest."""
     _, wrong = hangman_letters(g)
     misses = 6 - hangman_lives(g) if misses is None else misses
-    rows = ["HANGMAN", *hangman_figure(misses, red), cells or hangman_cells(g)]
-    rows += [*([f"✗ {wrong.upper()}"] if wrong else []), tail or hangman_tail(g)]
+    lives = hangman_lives(g)
+    mood = "92" if hangman_won(g) or lives >= 4 else "93" if lives >= 2 else "91"  # green, amber, red as lives run out
+    rows = [TITLE.format("HANGMAN"), *hangman_figure(misses, red), cells or hangman_cells(g)]
+    rows += [*([RED.format(f"✗ {wrong.upper()}")] if wrong else []), tail or f"\033[{mood}m{hangman_tail(g)}{PLAIN}"]
     return "\n".join(" " * shift + r for r in rows)
 
 
@@ -626,6 +628,10 @@ PLAIN = "\033[0m"
 RED = "\033[91m{}" + PLAIN
 GOOD = "\033[92m{}" + PLAIN
 GLOW = "\033[30;42m{}" + PLAIN  # a letter just found
+WOOD = "\033[33m{}" + PLAIN  # the gallows
+BODY = "\033[1;96m{}" + PLAIN  # the hanged figure
+LETTER = "\033[1;97m{}" + PLAIN  # a letter found
+TITLE = "\033[1;95m{}" + PLAIN
 SHIMMER_CODES = (91, 93, 92, 96, 94, 95)
 SHIMMER = tuple(f"\033[{n}m{{}}" + PLAIN for n in SHIMMER_CODES)
 DEALER = "\033[1;95m{}" + PLAIN
