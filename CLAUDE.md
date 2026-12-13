@@ -11,6 +11,7 @@ Claude Code 2.1.308, python at `/opt/homebrew/bin/python3`.
 | `interlude.py` | All game logic. Subcommands: `prompt` (UserPromptSubmit hook), `stop` (Stop hook), `statusline`, and for the mod: `mod <command>`, `estimate <chars>` (median seconds, or nothing), `kept <seconds>` (adds to today's total, prints minutes) |
 | `mod/` | The Claude Code mod: `hooks/register.tsx`, `types/index.d.ts` (state contract), `.claude-plugin/plugin.json` |
 | `words.txt` | 5-letter words feed Wordle, 6–10-letter words feed Hangman |
+| `guesses.txt` | Every 5-letter word of ENABLE (public domain word-game list, 8,636 words): a Wordle guess must be in it or `words.txt`; a non-word costs no try |
 | `test_interlude.py` | Plain asserts, run `python3 test_interlude.py` → `all tests passed` |
 | `~/.claude/interlude/` (0700) | `state.json` (active game, per-game state, `flash`, `kept: {date, seconds}`), `turns.jsonl` (turn durations), `pending/<session>.json` |
 

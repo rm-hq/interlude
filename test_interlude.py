@@ -109,6 +109,8 @@ assert il.command(state, "?h").startswith("pick a game") and il.command(state, "
 assert il.command(state, "wordle").startswith("wordle on") and "6 left" in il.command(state, "wordle")
 state["wordle"]["answer"] = "crane"
 assert il.command(state, "?abc").startswith("guess five letters")
+assert il.command(state, "?xqzvk").startswith("XQZVK is not in the word list") and state["wordle"]["guesses"] == []
+assert {"games", "tries", "plays"} <= il.guessable() and set(il.words(5, 5)) <= il.guessable()  # plurals and every answer
 assert il.command(state, "?slate") == "WORDLE\n" + il.wordle_row("slate", "crane") + "\n5 left · .?guess"
 assert il.wordle_row("slate", "crane").startswith(il.tile(il.TILE["x"], "s") + " ")  # letters sit on their tiles
 assert il.command(state, "!") == "in the word: A E\nnot in it: L S T\nuntried: " + " ".join("BCDFGHIJKMNOPQRUVWXYZ")
@@ -237,6 +239,10 @@ sys.argv = ["interlude.py", "mod", ".?abc"]
 frames = json.loads(run(il.mod, {}))["frames"]
 assert [f[2] for f in frames[:4]] == ["type", "type", "type", "miss"] and il.tile(il.HOT, "✗") in frames[3][0]
 assert frames[-1][0].startswith("guess five letters")
+sys.argv = ["interlude.py", "mod", ".?xqzvk"]
+frames = json.loads(run(il.mod, {}))["frames"]
+assert [f[2] for f in frames[:6]] == ["type"] * 5 + ["miss"] and il.RED.format("✗ not in the word list") in frames[5][0]
+assert il.read_json(f"{il.DATA}/state.json")["wordle"]["guesses"] == []  # a non-word costs no try
 
 # blackjack: dealt card by card, a hit turns over, standing plays the dealer out and counts the chips
 b = {"chips": 90, "player": ["9♠", "7♥"], "dealer": ["T♣", "6♦"], "deck": ["5♠", "K♥", "2♣"], "result": ""}

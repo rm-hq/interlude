@@ -67,12 +67,19 @@ def wordle_solved(g):
     return bool(g["guesses"]) and g["guesses"][-1] == g["answer"]
 
 
+def guessable():
+    """Words Wordle accepts: the five-letter words of ENABLE (public domain, guesses.txt) and every answer."""
+    with open(f"{HERE}/guesses.txt") as f:
+        return set(f.read().split()) | set(words(5, 5))
+
+
 def wordle_move(g, arg):
     if wordle_solved(g) or len(g["guesses"]) >= 6:
         return OVER
     if len(arg) != 5:
         return "guess five letters, e.g. .?crane"
-    # shortcut: any five letters count as a guess, add a dictionary check if that spoils it
+    if arg not in guessable():
+        return f"{arg.upper()} is not in the word list"
     g["guesses"].append(arg)
     return "ok"
 
@@ -163,11 +170,11 @@ def wordle_frames(g):
     return frames
 
 
-def wordle_miss_frames(g, guess):
-    """A guess that is not five letters: typed in, crossed out in red, and the board shakes it off."""
+def wordle_miss_frames(g, guess, why="five letters, e.g. .?crane"):
+    """A guess that does not count (not five letters, or not a word): typed in, crossed out in red, shaken off."""
     guess = guess[:8]
     frames = [[wordle_inline(g, extra=typed(guess[:k]), tail=" "), 80, "type"] for k in range(1, len(guess) + 1)]
-    crossed = wordle_inline(g, extra=" ".join(tile(HOT, "✗") for _ in guess), tail=RED.format("✗ five letters, e.g. .?crane"))
+    crossed = wordle_inline(g, extra=" ".join(tile(HOT, "✗") for _ in guess), tail=RED.format(f"✗ {why}"))
     return frames + [[crossed, 200, "miss"], *shake(crossed, None), [crossed, 300, None]]
 
 
@@ -864,6 +871,8 @@ def animate(before, after, cmd, reply):
         frames = wordle_frames(new)
     elif name == "wordle" and reply.startswith("guess five"):
         frames = wordle_miss_frames(new, cmd[1:])
+    elif name == "wordle" and reply.split("\n", 1)[0].endswith("not in the word list"):
+        frames = wordle_miss_frames(new, cmd[1:], "not in the word list")
     elif name == "blackjack":
         frames = blackjack_frames(old, new, cmd)
     if after.get("mute"):
