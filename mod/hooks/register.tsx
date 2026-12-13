@@ -86,21 +86,31 @@ const play = async ($: Engine, cmd: string) => {
 }
 
 // One row of the board as Text runs, following its colour codes
-const styled = (Text: (props: { color?: string; backgroundColor?: string; children?: unknown }) => unknown, row: string) => {
+type Look = { color?: string; backgroundColor?: string; bold?: boolean; italic?: boolean; underline?: boolean; dimColor?: boolean }
+// SGR codes for text styles: 1 bold, 2 dim, 3 italic, 4 underline; 22-24 turn them off
+const STYLE: Record<string, Partial<Look>> = {
+  '1': { bold: true }, '2': { dimColor: true }, '3': { italic: true }, '4': { underline: true },
+  '22': { bold: false, dimColor: false }, '23': { italic: false }, '24': { underline: false },
+}
+
+const styled = (Text: (props: Look & { children?: unknown }) => unknown, row: string) => {
   const runs: unknown[] = []
   let color: string | undefined
   let bg: string | undefined
+  let look: Partial<Look> = {}
   row.split(SGR).forEach((part, i) => {
     if (i % 2) {
       for (const code of (part || '0').split(';')) {
         if (code === '0') {
           color = bg = undefined
+          look = {}
         }
+        look = { ...look, ...STYLE[code] }
         color = FG[code] ?? color
         bg = BG[code] ?? bg
       }
     } else if (part) {
-      runs.push(color || bg ? <Text color={color} backgroundColor={bg}>{part}</Text> : part)
+      runs.push(color || bg || Object.values(look).some(Boolean) ? <Text color={color} backgroundColor={bg} {...look}>{part}</Text> : part)
     }
   })
   return <Text>{runs}</Text>

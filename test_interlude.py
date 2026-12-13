@@ -219,6 +219,12 @@ frames = il.wordle_frames({"answer": "crane", "guesses": ["slate", "crane"]})
 hop = [f for f in frames if f[0].count("\n") == 4]  # the hopping row takes two lines
 assert len(hop) == 5 and hop[0][2] == "win" and hop[0][0].splitlines()[2].startswith(il.tile(il.TILE["g"], "c") + "    ")
 assert il.GOOD.format("SOLVED!") + "▌" in frames[-1][0] and frames[-1][2] is None
+assert all(row in frames[-1][0] for row in il.big("SOLVED!", lambda i: "1;92"))  # the banner, big and green
+assert il.big("SOLVED!", lambda i: "1;92")[0] in il.wordle_inline({"answer": "crane", "guesses": ["crane"]})  # stays at rest
+
+# block letters: two rows, a space between letters
+assert [il.re.sub(r"\033\[[\d;]*m", "", row) for row in il.big("BUST!")] == [" █▄▄ █ █ █▀ ▀█▀ █", " █▄█ █▄█ ▄█  █  ▄"]
+assert all(c in il.BIG for word in ("BUST!", "LOSE", "WIN", "BLACKJACK", "SOLVED!") for c in word)
 # a sixth miss greys the board, shakes it, types the answer in red and flashes it
 frames = il.wordle_frames({"answer": "crane", "guesses": ["slate"] * 6})
 sounds = [f[2] for f in frames if f[2]]
@@ -316,7 +322,7 @@ assert g["log"][0][:3] == ["hard 16 vs 10", "s", "h"] and g["result"] == "lose"
 rows = il.coach(g).splitlines()
 assert rows[0] == "COACH · 0 of 1 by the book · next: .?d"  # the score and the next step come first
 assert rows[1] == il.RED.format("✗") + " hard 16 vs 10 · you stood · chart: hit"
-assert rows[2].startswith("  The chart says surrender here")  # 16 vs 10 is Rh: the reason names the fallback
+assert rows[2].startswith("  " + il.WHY.format("The chart says surrender here")[:-len(il.PLAIN)])  # 16 vs 10 is Rh: the reason names the fallback
 rows = il.coach(hand(["T♠", "2♦"], ["5♥", "7♣"])).splitlines()
 assert rows[0] == "COACH " + il.GOOD.format("▶ .?s  stand") + " · hard 12 vs 5" and "weak dealer card" in rows[1]
 assert "Only a 10-value card busts" in il.coach(hand(["T♠", "2♦"], ["2♥", "7♣"]))

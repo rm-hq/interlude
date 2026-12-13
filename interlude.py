@@ -118,7 +118,7 @@ def wordle_lost(g):
     return len(g["guesses"]) >= 6 and not wordle_solved(g)
 
 
-def wordle_inline(g, last=None, tail=None, extra=None, dim=False):
+def wordle_inline(g, last=None, tail=None, extra=None, dim=False, banner=None):
     """One row of tiles per guess; the arguments draw a frame: `last` replaces the newest row, `extra` adds a row
     under the guesses (being typed, or the answer), `dim` greys every tile. A lost game shows the answer in red."""
     rows = [wordle_row(guess, g["answer"], dim=dim) for guess in g["guesses"]]
@@ -126,7 +126,9 @@ def wordle_inline(g, last=None, tail=None, extra=None, dim=False):
         rows[-1] = last
     if extra is None and wordle_lost(g):
         extra = typed(g["answer"], HOT)
-    return "\n".join(["WORDLE", *rows, *([extra] if extra else []), tail or wordle_tail(g)])
+    if banner is None:
+        banner = big("SOLVED!", lambda i: "1;92") if wordle_solved(g) else []
+    return "\n".join(["WORDLE", *rows, *([extra] if extra else []), *banner, tail or wordle_tail(g)])
 
 
 def wordle_frames(g):
@@ -143,12 +145,13 @@ def wordle_frames(g):
         for k in range(5):  # each tile hops up in turn
             up = " ".join(t if i == k else "   " for i, t in enumerate(green))
             down = " ".join("   " if i == k else t for i, t in enumerate(green))
-            frames.append([wordle_inline(g, last=f"{up}\n{down}", tail=" "), 90, "win" if k == 0 else None])
+            frames.append([wordle_inline(g, last=f"{up}\n{down}", tail=" ", banner=[]), 90, "win" if k == 0 else None])
         for f in range(6):
             shine = " ".join(f"\033[{SHIMMER_CODES[(i + f) % 6]};42m {c.upper()} {PLAIN}" for i, c in enumerate(guess))
-            frames.append([wordle_inline(g, last=shine, tail=" "), 90, None])
+            frames.append([wordle_inline(g, last=shine, tail=" ", banner=[]), 90, None])
         word = "SOLVED!"
-        return frames + [[wordle_inline(g, tail=GOOD.format(word[:k]) + "▌"), 70, None] for k in range(1, len(word) + 1)]
+        return frames + [[wordle_inline(g, tail=GOOD.format(word[:k]) + "▌", banner=big(word[:k], lambda i: "1;92")), 90, None]
+                         for k in range(1, len(word) + 1)]
     if not wordle_lost(g):
         return frames
     grey = wordle_inline(g, dim=True, extra="")
@@ -528,7 +531,7 @@ def coach(g):
     score = f"{right} of {len(g['log'])} by the book"
     if not g["result"]:
         best = chart_play(g)
-        rows = [f"COACH {GOOD.format(f'▶ .?{best}  {PLAY[best]}')} · {situation(g)}", f"  {chart_why(g)}"]
+        rows = [f"COACH {GOOD.format(f'▶ .?{best}  {PLAY[best]}')} · {situation(g)}", f"  {WHY.format(chart_why(g))}"]
         return "\n".join(rows + ([f"  so far: {score}"] if g["log"] else []))
     if not g["log"]:
         return "COACH · no plays to grade this hand · next: .?d"
@@ -538,7 +541,7 @@ def coach(g):
             rows.append(f"{GOOD.format('✓')} {where} · you {DID[did]}")
         else:
             rows.append(f"{RED.format('✗')} {where} · you {DID[did]} · chart: {PLAY[best]}")
-            rows += [f"  {why[0]}"] if why else []
+            rows += [f"  {WHY.format(why[0])}"] if why else []
     return "\n".join(rows)
 
 
@@ -554,6 +557,24 @@ DEALER = "\033[1;95m{}" + PLAIN
 YOU = "\033[1;96m{}" + PLAIN
 ALARM = "\033[97;41m {} " + PLAIN  # white on red, for BUST flashing
 WORD = {"bust": RED.format("BUST!"), "lose": RED.format("LOSE")}
+WHY = "\033[3m{}" + PLAIN  # italic, for the coach's reasons
+BIG = {  # two rows of half blocks per letter, for the big moments
+    "A": ("▄▀█", "█▀█"), "B": ("█▄▄", "█▄█"), "C": ("█▀▀", "█▄▄"), "D": ("█▀▄", "█▄▀"), "E": ("█▀▀", "██▄"),
+    "I": ("█", "█"), "J": ("  █", "█▄█"), "K": ("█▄▀", "█ █"), "L": ("█  ", "█▄▄"), "N": ("█▄ █", "█ ▀█"),
+    "O": ("█▀█", "█▄█"), "S": ("█▀", "▄█"), "T": ("▀█▀", " █ "), "U": ("█ █", "█▄█"), "V": ("█ █", "▀▄▀"),
+    "W": ("█ █ █", "▀▄▀▄▀"), "!": ("█", "▄"),
+}
+
+
+def big(word, code=lambda i: "1"):
+    """`word` as two rows of block letters, letter i coloured by the SGR code code(i)."""
+    return [" " + " ".join(f"\033[{code(i)}m{BIG[c][row]}{PLAIN}" for i, c in enumerate(word)) for row in (0, 1)]
+
+
+BANNER = {  # a finished single hand shows its result big
+    "bust": big("BUST!", lambda i: "1;91"), "lose": big("LOSE", lambda i: "1;91"), "win": big("WIN", lambda i: "1;92"),
+    "blackjack": big("BLACKJACK", lambda i: SHIMMER_CODES[i % 6]),
+}
 
 
 def cards_art(cards, hidden=(), motion=None):
@@ -579,7 +600,7 @@ def result_word(result):
     return WORD.get(result, result.upper())
 
 
-def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=None, move=None, dtotal=None):
+def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=None, move=None, dtotal=None, banner=None):
     """The table; the arguments draw one frame: the cards dealt so far, the hole card, chips mid-count, the dealer's
     total mid-count, and `move` = (row, pad, width, face down) for the last card of a row on its way in, where the
     row is "dealer" or a hand's number."""
@@ -611,10 +632,12 @@ def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=N
             label = YOU.format(f"YOU hand {i + 1} · {value}") + mark
         rows += [" " + label, *hand_rows]
     if not footer:
-        moves = ".?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
+        moves = "\033[2m.?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
         words = " / ".join(result_word(h["result"]) for h in g["hands"]) if over else ""
-        footer = f"{words} · chips {chips} · .?d deal · .coach" if over else moves
-    return "\n".join([*rows, "═" * 25, footer])
+        footer = f"{words} · chips {chips} · .?d deal · .coach" if over else moves + PLAIN
+    if banner is None:
+        banner = BANNER.get(g["hands"][0]["result"], []) if over and len(g["hands"]) == 1 else []
+    return "\n".join([*rows, *banner, "═" * 25, footer])
 
 
 def arrive(g, row, steps, **kw):
@@ -644,8 +667,10 @@ def blackjack_settle_frames(g, start):
     bets = sum(h["bet"] for h in g["hands"])
     if not g["won"]:
         word = "BUST!" if all(h["result"] == "bust" for h in g["hands"]) else "LOSE"
-        frames += [[blackjack_inline(g, chips=start, footer=RED.format(word[:k]) + "▌"), 120, "type"] for k in range(1, len(word) + 1)]
-        frames += [[blackjack_inline(g, footer=RED.format(word) if f % 2 else ALARM.format(word)), 150, None if f else "lose"] for f in range(6)]
+        frames += [[blackjack_inline(g, chips=start, footer=RED.format(word[:k]) + "▌", banner=big(word[:k], lambda i: "1;91")), 120, "type"]
+                   for k in range(1, len(word) + 1)]
+        frames += [[blackjack_inline(g, footer=RED.format(word) if f % 2 else ALARM.format(word),
+                                     banner=big(word, lambda i: "1;91" if f % 2 else "1;97;41")), 150, None if f else "lose"] for f in range(6)]
         red = tint(blackjack_inline(g), 91)
         return frames + shake(red, None) + [[red, 180, None], [blackjack_inline(g), 180, None]]
     natural = g["hands"][0]["result"] == "blackjack"
@@ -655,7 +680,8 @@ def blackjack_settle_frames(g, start):
         if natural:
             footer = "".join(SHIMMER[(i + s) % len(SHIMMER)].format(c) for i, c in enumerate("✦ BLACKJACK ✦")) + f" · chips {chips}"
         sound = ("win" if natural else "chips" if g["won"] > bets else None) if s == 1 else None
-        board = blackjack_inline(g, chips=chips, footer=footer)
+        banner = big("BLACKJACK", lambda i: SHIMMER_CODES[(i + s) % 6]) if natural else None
+        board = blackjack_inline(g, chips=chips, footer=footer, banner=banner)
         # a win pulses green while the chips count; a push stays plain
         frames.append([tint(board, 92) if g["won"] > bets and s % 2 else board, 110, sound])
     return frames
