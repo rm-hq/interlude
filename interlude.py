@@ -193,6 +193,8 @@ def wordle_inline(g, last=None, tail=None, extra=None, dim=False, banner=None):
         extra = typed(g["answer"], HOT)
     if banner is None:
         banner = big("SOLVED!", lambda i: "1;92", "wordle") if wordle_solved(g) else []
+    if scale("wordle") == 0:  # one-cell tiles: two guesses a line
+        rows = ["  ".join(rows[i:i + 2]) for i in range(0, len(rows), 2)]
     body = ("\n\n" if scale("wordle") >= 2 else "\n").join([*rows, *([extra] if extra else [])])  # tall tiles need air
     return "\n".join(["WORDLE", *([body] if body else []), *banner, tail or wordle_tail(g)])
 
@@ -208,7 +210,7 @@ def wordle_frames(g):
         frames.append([wordle_inline(g, last=wordle_row(guess, answer, k + 1), tail=wordle_tail(before)), 110, "flip"])
     if wordle_solved(g):
         green = [tile(TILE["g"], c) for c in guess]
-        for k in range(5):  # each tile hops up in turn
+        for k in range(5 if scale("wordle") else 0):  # each tile hops up in turn (no room at scale 0)
             up = hjoin([t if i == k else gap_tile() for i, t in enumerate(green)])
             down = hjoin([gap_tile() if i == k else t for i, t in enumerate(green)])
             frames.append([wordle_inline(g, last=f"{up}\n{down}", tail=" ", banner=[]), 90, "win" if k == 0 else None])
@@ -340,18 +342,20 @@ FIGURES = [
       "  .      4     5",
       "  .",
       "............."]),
+    ([" O", "/|\\", "/ \\"],  # the smallest layout: no gallows
+     [" 0", "213", "4 5"]),
 ]
 
 
 def figure_size():
     k = scale("hangman")
-    return 0 if k <= 1 else 1 if k <= 3 else 2
+    return 3 if SIZE and k == 0 else 0 if k <= 1 else 1 if k <= 3 else 2
 
 
 def figure_strokes(part):
     """The cells of body part `part` in drawing order: top down, and outward from the body on each row."""
     art, mask = FIGURES[figure_size()]
-    middle = art[0].index("┐")
+    middle = art[0].index("┐") if "┐" in art[0] else 1
     cells = [(r, c) for r, line in enumerate(mask) for c, m in enumerate(line) if m == str(part)]
     return sorted(cells, key=lambda rc: (rc[0], abs(rc[1] - middle)))
 
@@ -402,7 +406,11 @@ def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None, dra
     lives = hangman_lives(g)
     mood = "92" if hangman_won(g) or lives >= 4 else "93" if lives >= 2 else "91"  # green, amber, red as lives run out
     red = ("all" if lives <= 0 else None) if red is None else red  # a lost figure stays red
-    rows = [TITLE.format("HANGMAN"), *hangman_figure(misses, red, drawn), cells or hangman_cells(g)]
+    figure, word = hangman_figure(misses, red, drawn), cells or hangman_cells(g)
+    if figure_size() == 3:  # the smallest layout: the word shares the title's line
+        rows = [f"{TITLE.format('HANGMAN')}  {word}", *figure]
+    else:
+        rows = [TITLE.format("HANGMAN"), *figure, word]
     rows += [*([RED.format(f"✗ {wrong.upper()}")] if wrong else []), tail or f"\033[{mood}m{hangman_tail(g)}{PLAIN}"]
     return "\n".join(" " * shift + r for r in rows)
 
@@ -755,6 +763,8 @@ def grow(glyph, b):
 
 def big(word, code=lambda i: "1", game="blackjack"):
     """`word` in block letters, letter i coloured by the SGR code code(i); 2 rows, more as `game` is drawn bigger."""
+    if scale(game) == 0:
+        return []
     b = max(1, (scale(game) + 1) // 2)
     glyphs = [grow(BIG[c], b) for c in word]
     return [" " + (" " * b).join(f"\033[{code(i)}m{g[row]}{PLAIN}" for i, g in enumerate(glyphs)) for row in range(2 * b)]
@@ -839,6 +849,7 @@ def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=N
     bet = sum(h["bet"] for h in g["hands"])
     head = f"BLACKJACK · chips {chips} · bet {bet}" if k == 0 else f"═══════ BLACKJACK ═══════ chips {chips} · bet {bet}"
     rows = [head, *section(DEALER.format(f"DEALER {total}"), dealer_rows)]
+    blocks = []
     for i, cards in enumerate(hands):
         hidden, hand_rows = art(i, cards, set())
         value = hand_value([c for j, c in enumerate(cards) if j not in hidden])
@@ -847,7 +858,11 @@ def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=N
         else:
             mark = f" · {result_word(g['hands'][i]['result'])}" if over else " ◂" if i == g["at"] else ""
             label = YOU.format(f"YOU hand {i + 1} · {value}") + mark
-        rows += section(label, hand_rows)
+        blocks.append(section(label, hand_rows))
+    if len(blocks) > 1 and k >= 1:  # split hands side by side, so a split is no taller than one hand
+        width = max(len(visible(line)) for line in blocks[0])
+        blocks = [[a + " " * (width - len(visible(a))) + "   " + b.lstrip() for a, b in zip(*blocks)]]
+    rows += [line for block in blocks for line in block]
     if not footer:
         moves = "\033[2m.?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
         words = " / ".join(result_word(h["result"]) for h in g["hands"]) if over else ""

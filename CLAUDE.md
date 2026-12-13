@@ -107,7 +107,10 @@ the band takes up to 43% of the terminal's height (see Scaling).
   (`grow` doubles half-block pixels). The mod reads `e.viewport` (columns, rows) in `ui.render`, passes it as
   `interlude.py mod <command> <columns> <rows>`, and on a size change runs `interlude.py redraw <columns> <rows>` to
   redraw the board at rest. Engine note: a change of height alone does not re-render the band, so the size is as of the
-  last width change. A split blackjack table is taller than the sample and may pass 43%. Widths count every character
+  last width change. Split hands sit side by side (scale 1+), so a split is no taller than one hand. The smallest
+  layout (scale 0, windows up to about 60x20) drops the block-letter banners, puts two Wordle guesses on a line with no hop,
+  and draws Hangman as a 3-row figure without gallows, the word on the title line. `test_interlude.py` checks every frame
+  of every game's animations against 43% and the width at 40x16, 80x24, 120x40, 200x60 and 360x96. Widths count every character
   as one cell; terminals that draw ♠♥♦♣ or block glyphs double-width (some CJK locales) will look wider.
 
 - **Hangman figure (2026-12-13):** a miss draws the new part in stroke by stroke (`figure_strokes`: top down, outward

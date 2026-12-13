@@ -381,6 +381,40 @@ assert "cards left" in run(il.mod, {})
 il.SIZE = None  # back to the default size for the rest
 il.SCALES.clear()
 
+# real boards and every frame of their animations stay inside 43% and the width, small windows to large
+def all_frames():
+    bust = hand(["T♠", "6♦"], ["T♥", "7♣"], ["5♣"])
+    before = json.loads(json.dumps(bust))
+    il.blackjack_move(bust, "h")
+    split = hand(["8♠", "8♦"], ["T♥", "7♣"], ["T♣", "3♠", "T♦"])
+    unsplit = json.loads(json.dumps(split))
+    il.blackjack_move(split, "p")
+    yield from il.blackjack_frames(before, bust, "?h")
+    yield from il.blackjack_frames(unsplit, split, "?p") + [[il.blackjack_inline(split), 0, None]]
+    yield from il.blackjack_frames(None, hand(["9♠", "7♥"], ["T♣", "7♦"]), "blackjack")
+    for guesses in (["slate"] * 5 + ["crane"], ["slate"] * 6):
+        yield from il.wordle_frames({"answer": "crane", "guesses": guesses})
+    yield from il.wordle_miss_frames({"answer": "crane", "guesses": ["slate"] * 5}, "xqzvk")
+    for tried in ("qxwvuz", "pqxw", "planetaryq"):
+        yield from il.hangman_frames({"word": "planetary", "tried": tried})[0]
+
+
+for cols, rows in ((40, 16), (80, 24), (120, 40), (200, 60), (360, 96)):
+    il.set_size([cols, rows])
+    for frame in all_frames():
+        lines = frame[0].splitlines()
+        assert len(lines) <= rows * il.BUDGET, (cols, rows, len(lines), il.visible(frame[0]))
+        assert max(len(il.visible(line)) for line in lines[:-1]) <= cols, (cols, rows)
+il.set_size([360, 96])
+split = hand(["8♠", "8♦"], ["T♥", "7♣"], ["T♣", "3♠", "T♦"])
+il.blackjack_move(split, "p")
+assert any("hand 1" in row and "hand 2" in row for row in il.blackjack_inline(split).splitlines())  # side by side
+il.set_size([40, 16])
+assert il.big("BUST!") == [] and il.figure_size() == 3 and [il.visible(line) for line in il.hangman_figure(6)] == [" O", "/|\\", "/ \\"]
+assert len(il.wordle_inline({"answer": "crane", "guesses": ["slate"] * 4}).splitlines()) == 4  # two guesses a line
+il.SIZE = None
+il.SCALES.clear()
+
 # time kept in the session adds up through the day and starts over the next
 s = {}
 assert il.add_kept(s, 90, "2026-12-01") == 2
