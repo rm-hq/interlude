@@ -1,0 +1,857 @@
+#!/usr/bin/env python3
+"""Interlude: turn-based games in the Claude Code statusline, played with dot-commands.
+
+The same commands work in every game: .wordle / .blackjack / .hangman pick a game,
+.?<move> plays, .! shows what has been used, .coach grades blackjack plays, .? lists the commands for the
+current game, .new restarts it, .off hides it.
+"""
+import json
+import os
+import random
+import re
+import statistics
+import sys
+import time
+
+os.umask(0o077)
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.expanduser("~/.claude/interlude")
+SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")  # session ids become file names
+# Only these exact messages are taken from Claude; everything else passes through.
+COMMAND = re.compile(r"^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach)$", re.I)
+GAMES = ("wordle", "blackjack", "hangman")
+BET = 10
+OVER = "game over, .new for another"
+
+
+def words(lo, hi):
+    with open(f"{HERE}/words.txt") as f:
+        return [w for w in f.read().split() if lo <= len(w) <= hi]
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path, value):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(value, f)
+    os.replace(tmp, path)
+
+
+# --- wordle ---
+
+def wordle_score(guess, answer):
+    """g = right spot, y = elsewhere, x = absent. A repeated letter is matched once."""
+    marks = ["x"] * 5
+    spare = []
+    for i, (g, a) in enumerate(zip(guess, answer)):
+        if g == a:
+            marks[i] = "g"
+        else:
+            spare.append(a)
+    for i, g in enumerate(guess):
+        if marks[i] == "x" and g in spare:
+            marks[i] = "y"
+            spare.remove(g)
+    return "".join(marks)
+
+
+def wordle_solved(g):
+    return bool(g["guesses"]) and g["guesses"][-1] == g["answer"]
+
+
+def wordle_move(g, arg):
+    if wordle_solved(g) or len(g["guesses"]) >= 6:
+        return OVER
+    if len(arg) != 5:
+        return "guess five letters, e.g. .?crane"
+    # shortcut: any five letters count as a guess, add a dictionary check if that spoils it
+    g["guesses"].append(arg)
+    return "ok"
+
+
+TILE = {"g": "\033[30;42m", "y": "\033[30;43m", "x": "\033[97;100m"}
+
+
+SQUARE = {"g": "🟩", "y": "🟨", "x": "⬛"}
+
+
+def wordle_tail(g):
+    if wordle_solved(g):
+        return f"solved in {len(g['guesses'])} · .new"
+    if len(g["guesses"]) >= 6:
+        return f"answer {g['answer'].upper()} · .new"
+    return f"{6 - len(g['guesses'])} left · .?guess"
+
+
+def wordle_render(g):
+    rows = [
+        "".join(TILE[m] + c.upper() for c, m in zip(guess, wordle_score(guess, g["answer"]))) + "\033[0m"
+        for guess in g["guesses"]
+    ]
+    return " ".join(["WORDLE", *rows, wordle_tail(g)])
+
+
+def wordle_row(guess, answer, flipped=5):
+    """One guess as squares and letters; tiles from `flipped` on are not turned over yet."""
+    marks = wordle_score(guess, answer)
+    return "".join(SQUARE[m] if i < flipped else "⬜" for i, m in enumerate(marks)) + " " + guess.upper()
+
+
+def wordle_inline(g, last=None, tail=None):
+    """One guess per line for the chat, where colour codes may not survive; `last` and `tail` draw a frame."""
+    rows = [wordle_row(guess, g["answer"]) for guess in g["guesses"]]
+    if last:
+        rows[-1] = last
+    return "\n".join(["WORDLE", *rows, tail or wordle_tail(g)])
+
+
+def wordle_frames(g):
+    """Frames of [text, ms, sound] for the guess just made: the tiles turn one by one."""
+    guess, answer = g["guesses"][-1], g["answer"]
+    frames = [[wordle_inline(g, last=wordle_row(guess, answer, k)), 150, "flip"] for k in range(1, 6)]
+    if wordle_solved(g):
+        for f in range(10):
+            letters = "".join(SHIMMER[(i + f) % len(SHIMMER)].format(c) for i, c in enumerate(guess.upper()))
+            tail = (f"✦ solved in {len(g['guesses'])} ✦" if f % 2 else f"✧ solved in {len(g['guesses'])} ✧") + " · .new"
+            frames.append([wordle_inline(g, last=SQUARE["g"] * 5 + " " + letters, tail=tail), 90, "win" if f == 0 else None])
+    elif len(g["guesses"]) >= 6:
+        # the answer is spelled out in red
+        for k in range(1, 6):
+            tail = "answer " + RED.format(answer[:k].upper()) + "·" * (5 - k)
+            frames.append([wordle_inline(g, tail=tail), 130, "lose" if k == 1 else None])
+    return frames
+
+
+# --- hangman ---
+
+def hangman_lives(g):
+    return 6 - sum(c not in g["word"] for c in g["tried"])
+
+
+def hangman_won(g):
+    return all(c in g["tried"] for c in g["word"])
+
+
+def hangman_move(g, arg):
+    if hangman_won(g) or hangman_lives(g) <= 0:
+        return OVER
+    if len(arg) != 1:
+        return "one letter at a time, e.g. .?e"
+    if arg in g["tried"]:
+        return f"already tried {arg}"
+    g["tried"] += arg
+    return "ok"
+
+
+def hangman_letters(g):
+    shown = " ".join(c if c in g["tried"] else "_" for c in g["word"])
+    wrong = " ".join(c for c in g["tried"] if c not in g["word"])
+    return shown, wrong
+
+
+def hangman_tail(g):
+    if hangman_won(g):
+        return "solved · .new"
+    if hangman_lives(g) <= 0:
+        return f"it was {g['word']} · .new"
+    return f"{hangman_lives(g)} lives · .?letter"
+
+
+def hangman_render(g):
+    shown, wrong = hangman_letters(g)
+    return " · ".join(p for p in (f"HANGMAN {shown}", wrong and f"✗ {wrong}", hangman_tail(g)) if p)
+
+
+def hangman_figure(wrong, red=None):
+    """The gallows, gaining head, body, left arm, right arm, left leg, right leg per miss; part `red` in red."""
+    p = [(RED.format(c) if i == red else c) if i < wrong else " " for i, c in enumerate("O|/\\/\\")]
+    return ["  ┌───┐", f"  │   {p[0]}", f"  │  {p[2]}{p[1]}{p[3]}", f"  │  {p[4]} {p[5]}", "  │", "══╧══"]
+
+
+def hangman_cells(g, glow=(), tint=None):
+    """The word row: tried letters shown, `glow` positions lit green, a lost word's missing letters in red."""
+    lost = hangman_lives(g) <= 0
+    return " ".join(
+        GLOW.format(c.upper()) if i in glow
+        else tint(i, c.upper()) if tint
+        else c.upper() if c in g["tried"]
+        else RED.format(c.upper()) if lost
+        else "_"
+        for i, c in enumerate(g["word"])
+    )
+
+
+def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None):
+    """The board; the arguments draw one frame of an animation instead of the board at rest."""
+    _, wrong = hangman_letters(g)
+    misses = 6 - hangman_lives(g) if misses is None else misses
+    rows = ["HANGMAN", *hangman_figure(misses, red), cells or hangman_cells(g)]
+    rows += [*([f"✗ {wrong.upper()}"] if wrong else []), tail or hangman_tail(g)]
+    return "\n".join(" " * shift + r for r in rows)
+
+
+def hangman_frames(g):
+    """Frames of [text, ms] for the guess just made, and the sound to play with them."""
+    letter, word = g["tried"][-1], g["word"]
+    before = {**g, "tried": g["tried"][:-1]}
+    if letter not in word:
+        misses = 6 - hangman_lives(g)
+        # the new body part blinks red while the board shakes
+        cells = hangman_cells(before)  # a losing miss keeps the word hidden until the reveal below
+        frames = [[hangman_inline(g, cells=cells, misses=misses - i % 2, red=misses - 1, shift=1 - i % 2), 90] for i in range(6)]
+        if hangman_lives(g) > 0:
+            return frames, "miss"
+        # then the missing letters appear one by one
+        missing = [i for i, c in enumerate(word) if c not in g["tried"]]
+        for k in range(1, len(missing) + 1):
+            shown = set(missing[:k])
+            cells = hangman_cells(before, tint=lambda i, c: RED.format(c) if i in shown else c if word[i] in g["tried"] else "_")
+            frames.append([hangman_inline(g, cells=cells), 120])
+        return frames, "lose"
+    # each copy of the letter pops in green, left to right
+    spots = [i for i, c in enumerate(word) if c == letter]
+    frames = [[hangman_inline(g, cells=hangman_cells(before, glow=spots[:k])), 110] for k in range(1, len(spots) + 1)]
+    frames[-1][1] = 350
+    if not hangman_won(g):
+        return frames, "hit"
+    # the solved word shimmers
+    for f in range(10):
+        cells = hangman_cells(g, tint=lambda i, c: SHIMMER[(i + f) % len(SHIMMER)].format(c))
+        frames.append([hangman_inline(g, cells=cells, tail=("✦ solved ✦" if f % 2 else "✧ solved ✧") + " · .new"), 90])
+    return frames, "win"
+
+
+# --- blackjack ---
+
+def card_value(card):
+    return 11 if card[0] == "A" else 10 if card[0] in "TJQK" else int(card[0])
+
+
+def hand_value(cards):
+    total = sum(card_value(c) for c in cards)
+    aces = sum(c[0] == "A" for c in cards)
+    while total > 21 and aces:
+        total -= 10
+        aces -= 1
+    return total
+
+
+def is_soft(cards):
+    """An ace is still counted as 11."""
+    return any(c[0] == "A" for c in cards) and sum(1 if c[0] == "A" else card_value(c) for c in cards) + 10 == hand_value(cards)
+
+
+def blackjack_upgrade(g):
+    """A table saved before splits existed had one hand under "player"."""
+    if "player" in g:
+        g["hands"], g["at"] = [{"cards": g.pop("player"), "bet": BET, "result": g.get("result", "")}], 0
+    g.setdefault("log", [])
+    return g
+
+
+def blackjack_deal(g):
+    chips = g.get("chips", 100)
+    if chips < BET:
+        chips = 100  # broke: start over
+    deck = [r + s for r in "A23456789TJQK" for s in "♠♥♦♣"]
+    random.shuffle(deck)
+    g.pop("player", None)
+    g.update(chips=chips - BET, hands=[{"cards": deck[:2], "bet": BET}], at=0, dealer=deck[2:4], deck=deck[4:],
+             result="", won=0, log=[])
+    # the dealer peeks: a natural on either side ends the hand at once
+    if hand_value(deck[:2]) == 21 or hand_value(deck[2:4]) == 21:
+        blackjack_settle(g)
+
+
+def blackjack_settle(g):
+    hands, dealer = g["hands"], g["dealer"]
+    natural = len(hands) == 1 and len(hands[0]["cards"]) == 2 and hand_value(hands[0]["cards"]) == 21
+    dealer_natural = len(dealer) == 2 and hand_value(dealer) == 21
+    if not natural and any(hand_value(h["cards"]) <= 21 for h in hands):
+        while hand_value(dealer) < 17:
+            dealer.append(g["deck"].pop())
+    d = hand_value(dealer)
+    g["won"] = 0
+    for h in hands:
+        p, bet = hand_value(h["cards"]), h["bet"]
+        if p > 21:
+            h["result"], back = "bust", 0
+        elif natural and not dealer_natural:
+            h["result"], back = "blackjack", bet * 5 // 2
+        elif dealer_natural and not natural:
+            h["result"], back = "lose", 0
+        elif d > 21 or p > d:
+            h["result"], back = "win", bet * 2
+        elif p == d:
+            h["result"], back = "push", bet
+        else:
+            h["result"], back = "lose", 0
+        g["won"] += back
+    g["chips"] += g["won"]
+    g["result"] = " / ".join(h["result"] for h in hands)
+
+
+def can_double(g):
+    """Only on the first two cards of an unsplit hand (no doubling after a split)."""
+    return not g["result"] and len(g["hands"]) == 1 and len(g["hands"][0]["cards"]) == 2 and g["chips"] >= BET
+
+
+def can_split(g):
+    """A first pair of equal value, once a hand."""
+    cards = g["hands"][0]["cards"]
+    return can_double(g) and card_value(cards[0]) == card_value(cards[1])
+
+
+def split_aces(g):
+    return len(g["hands"]) == 2 and g["hands"][0]["cards"][0][0] == "A"
+
+
+def blackjack_next(g):
+    """The hand in play is finished: play the next split hand, or settle once none is left."""
+    while g["at"] + 1 < len(g["hands"]):
+        g["at"] += 1
+        # split aces take one card each; a split hand that makes 21 has nothing left to decide
+        if not split_aces(g) and hand_value(g["hands"][g["at"]]["cards"]) < 21:
+            return
+    blackjack_settle(g)
+
+
+MOVES = ".?h hit · .?s stand · .?x double · .?p split"
+
+
+def blackjack_move(g, arg):
+    blackjack_upgrade(g)
+    if g["result"]:
+        if arg != "d":
+            return "hand over, .?d to deal"
+        blackjack_deal(g)
+        return "ok"
+    if arg not in ("h", "s", "x", "p"):
+        return MOVES
+    if arg == "x" and not can_double(g):
+        return "double only on your first two cards, with 10 chips to spare"
+    if arg == "p" and not can_split(g):
+        return "split only a first pair, once a hand, with 10 chips to spare"
+    g["log"].append([situation(g), arg, chart_play(g)])
+    hand = g["hands"][g["at"]]
+    if arg == "p":
+        g["chips"] -= BET
+        first, second = hand["cards"]
+        g["hands"] = [{"cards": [first, g["deck"].pop()], "bet": BET}, {"cards": [second, g["deck"].pop()], "bet": BET}]
+        done = split_aces(g) or hand_value(g["hands"][0]["cards"]) == 21
+    elif arg == "s":
+        done = True
+    else:
+        if arg == "x":
+            g["chips"] -= BET
+            hand["bet"] += BET
+        hand["cards"].append(g["deck"].pop())
+        done = arg == "x" or hand_value(hand["cards"]) >= 21
+    if done:
+        blackjack_next(g)
+    return "ok"
+
+
+def blackjack_render(g):
+    blackjack_upgrade(g)
+
+    def show(cards):
+        return " ".join(c.replace("T", "10") for c in cards)
+
+    you = "BLACKJACK you " + " / ".join(f"{show(h['cards'])} ={hand_value(h['cards'])}" for h in g["hands"])
+    if g["result"]:
+        dealer = f"dealer {show(g['dealer'])} ={hand_value(g['dealer'])}"
+        return " · ".join([you, dealer, g["result"], f"chips {g['chips']}", ".?d deal"])
+    return " · ".join([you, f"dealer {show(g['dealer'][:1])} ??", f"chips {g['chips']}", ".?h hit .?s stand"])
+
+
+# --- blackjack strategy (.coach) ---
+
+# Wizard of Odds, "Single-Deck, Dealer Stands on Soft 17" (https://wizardofodds.com/games/blackjack/strategy/1-deck/),
+# copied cell by cell from its chart image bj_1d_s17.gif on 2026-12-13; nothing here is computed.
+# Columns are the dealer's card: 2 3 4 5 6 7 8 9 10 A.
+# H hit · S stand · Dh double else hit · Ds double else stand · P split · Ph split if doubling after a split
+# is allowed, else hit · Pd split if doubling after a split is allowed, else double · Rh/Rs surrender else hit/stand
+HARD = {  # the chart's rows "5-7" (also used for 4, a pair of 2s that cannot be split) and "17+"
+    7: "H H H H H H H H H H",
+    8: "H H H Dh Dh H H H H H",
+    9: "Dh Dh Dh Dh Dh H H H H H",
+    10: "Dh Dh Dh Dh Dh Dh Dh Dh H H",
+    11: "Dh Dh Dh Dh Dh Dh Dh Dh Dh Dh",
+    12: "H H S S S H H H H H",
+    13: "S S S S S H H H H H",
+    14: "S S S S S H H H H H",
+    15: "S S S S S H H H H H",
+    16: "S S S S S H H H Rh Rh",
+    17: "S S S S S S S S S S",
+}
+SOFT = {  # the chart's rows 13-19 and "20+"; 12 is from the page's text: aces that cannot be split
+    12: "H H H Dh Dh H H H H H",  # double against 5 or 6, otherwise hit
+    13: "H H Dh Dh Dh H H H H H",
+    14: "H H Dh Dh Dh H H H H H",
+    15: "H H Dh Dh Dh H H H H H",
+    16: "H H Dh Dh Dh H H H H H",
+    17: "Dh Dh Dh Dh Dh H H H H H",
+    18: "S Ds Ds Ds Ds S S H H S",
+    19: "S S S S Ds S S S S S",
+    20: "S S S S S S S S S S",
+}
+PAIRS = {  # the chart has no row for 5s or tens: those are read as hard 10 and 20
+    "2": "Ph P P P P P H H H H",
+    "3": "Ph Ph P P P P Ph H H H",
+    "4": "H H Ph Pd Pd H H H H H",
+    "6": "P P P P P Ph H H H H",
+    "7": "P P P P P P Ph H Rs H",
+    "8": "P P P P P P P P P P",
+    "9": "P P P P P S P P S S",
+    "A": "P P P P P P P P P P",
+}
+UP = ("2", "3", "4", "5", "6", "7", "8", "9", "T", "A")
+PLAY = {"h": "hit", "s": "stand", "x": "double", "p": "split"}
+
+
+def chart_play(g):
+    """The chart's move for the hand in play, as this table's rules allow it: no surrender, no doubling after a split."""
+    cards, up = g["hands"][g["at"]]["cards"], g["dealer"][0][0]
+    col = UP.index("T" if up in "JQK" else up)
+    rank = "A" if cards[0][0] == "A" else str(card_value(cards[0]))
+    code = PAIRS[rank].split()[col] if can_split(g) and rank in PAIRS else ""
+    if not code:
+        total = hand_value(cards)
+        code = (SOFT[min(total, 20)] if is_soft(cards) else HARD[min(max(total, 7), 17)]).split()[col]
+    double = "x" if can_double(g) else None
+    return {"H": "h", "S": "s", "Dh": double or "h", "Ds": double or "s", "P": "p", "Ph": "h", "Pd": double or "h",
+            "Rh": "h", "Rs": "s"}[code]
+
+
+def situation(g):
+    """The hand in play against the dealer's card, as the chart names it: hard 16 vs 10, soft 18 vs 6, 8s vs A."""
+    cards, up = g["hands"][g["at"]]["cards"], g["dealer"][0][0]
+    up = "10" if up in "TJQK" else up
+    if can_split(g):
+        return f"{'A' if cards[0][0] == 'A' else card_value(cards[0])}s vs {up}"
+    return f"{'soft' if is_soft(cards) else 'hard'} {hand_value(cards)} vs {up}"
+
+
+def coach(g):
+    """Each decision this hand against the chart, and while the hand is live, the chart's next move."""
+    blackjack_upgrade(g)
+    rows = ["COACH · Wizard of Odds single-deck chart, dealer stands on soft 17"]
+    for where, did, best in g["log"]:
+        mark = GOOD.format("✓") if did == best else RED.format("✗")
+        rows.append(f"{mark} {where:<14} you {PLAY[did]:<6}  chart {PLAY[best]}")
+    if not g["result"]:
+        rows.append(f"→ {situation(g)}: chart says {PLAY[chart_play(g)]}")
+    elif g["log"]:
+        right = sum(did == best for _, did, best in g["log"])
+        rows.append(f"{right} of {len(g['log'])} by the book")
+    else:
+        rows.append("no plays to grade this hand")
+    return "\n".join(rows)
+
+
+# --- blackjack table ---
+
+PLAIN = "\033[0m"
+RED = "\033[91m{}" + PLAIN
+GOOD = "\033[92m{}" + PLAIN
+GLOW = "\033[30;42m{}" + PLAIN  # a letter just found
+SHIMMER = tuple(f"\033[{n}m{{}}" + PLAIN for n in (91, 93, 92, 96, 94, 95))
+DEALER = "\033[1;95m{}" + PLAIN
+YOU = "\033[1;96m{}" + PLAIN
+ALARM = "\033[97;41m {} " + PLAIN  # white on red, for BUST flashing
+WORD = {"bust": RED.format("BUST!"), "lose": RED.format("LOSE")}
+
+
+def cards_art(cards, hidden=(), motion=None):
+    """Cards side by side as five text rows, those at `hidden` face down; hearts and diamonds in red.
+    `motion` = (pad, width) draws the last card on its way in: `pad` spaces from its place, 0-5 wide."""
+    rows = [""] * 5
+    for i, c in enumerate(cards):
+        pad, w = motion if motion and i == len(cards) - 1 else (0, 5)
+        if w < 5:
+            face = [("░" if i in hidden else " ") * w] * 3
+        elif i in hidden:
+            face = ["░░░░░"] * 3
+        else:
+            rank, suit = ("10" if c[0] == "T" else c[0]), c[1]
+            pip = RED.format(suit) if suit in "♥♦" else suit
+            face = [f"{rank:<5}", f"  {pip}  ", f"{rank:>5}"]
+        card = ["┌" + "─" * w + "┐", *(f"│{f}│" for f in face), "└" + "─" * w + "┘"]
+        rows = [r + (" " if r else "") + " " * pad + part for r, part in zip(rows, card)]
+    return [f" {r}" for r in rows]
+
+
+def result_word(result):
+    return WORD.get(result, result.upper())
+
+
+def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=None, move=None, dtotal=None):
+    """The table; the arguments draw one frame: the cards dealt so far, the hole card, chips mid-count, the dealer's
+    total mid-count, and `move` = (row, pad, width, face down) for the last card of a row on its way in, where the
+    row is "dealer" or a hand's number."""
+    blackjack_upgrade(g)
+    over = bool(g["result"])
+    hands = [h["cards"] for h in g["hands"]] if hands is None else hands
+    dealer = g["dealer"] if dealer is None else dealer
+    hide = not over if hide is None else hide
+    chips = g["chips"] if chips is None else chips
+
+    def art(row, cards, hidden):
+        if not move or move[0] != row:
+            return hidden, cards_art(cards, hidden)
+        hidden = {*hidden, len(cards) - 1} if move[3] else hidden
+        return hidden, cards_art(cards, hidden, move[1:3])
+
+    hidden, dealer_rows = art("dealer", dealer, {1} if hide else set())
+    shown = [c for i, c in enumerate(dealer) if i not in hidden]
+    total = dtotal or (f"{hand_value(shown)} + ?" if len(shown) < len(dealer) else hand_value(dealer))
+    rows = [f"═══════ BLACKJACK ═══════ chips {chips} · bet {sum(h['bet'] for h in g['hands'])}",
+            " " + DEALER.format(f"DEALER {total}"), *dealer_rows]
+    for i, cards in enumerate(hands):
+        hidden, hand_rows = art(i, cards, set())
+        value = hand_value([c for j, c in enumerate(cards) if j not in hidden])
+        if len(hands) == 1:
+            label = YOU.format(f"YOU {value}")
+        else:
+            mark = f" · {result_word(g['hands'][i]['result'])}" if over else " ◂" if i == g["at"] else ""
+            label = YOU.format(f"YOU hand {i + 1} · {value}") + mark
+        rows += [" " + label, *hand_rows]
+    if not footer:
+        moves = ".?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
+        words = " / ".join(result_word(h["result"]) for h in g["hands"]) if over else ""
+        footer = f"{words} · chips {chips} · .?d deal · .coach" if over else moves
+    return "\n".join([*rows, "═" * 25, footer])
+
+
+def arrive(g, row, steps, **kw):
+    """Frames of the last card of `row` coming in, one per (pad, width, face down, ms, sound) step."""
+    return [[blackjack_inline(g, move=(row, pad, w, down), **kw), ms, sound] for pad, w, down, ms, sound in steps]
+
+
+LAND = ((0, 0, False, 90, "card"), (0, 2, False, 90, None), (0, 5, False, 120, None))  # edge, half, whole card
+TURN = ((0, 5, True, 250, None), (0, 3, True, 120, None), (0, 0, True, 120, None), (0, 3, False, 120, None),
+        (0, 5, False, 350, "flip"))  # face down, narrowing to its edge, opening face up
+# the hole card slides in from the right, rests, and teases a turn without showing its face: about 1.4 s
+SLIDE = ((9, 0, True, 120, "card"), (6, 1, True, 120, None), (3, 3, True, 120, None), (0, 5, True, 400, None),
+         (0, 3, True, 120, None), (0, 0, True, 120, None), (0, 3, True, 120, None), (0, 5, True, 300, None))
+
+
+def blackjack_settle_frames(g, start):
+    """The hole card turns and the dealer's total counts up, the dealer draws card by card, then the chips count
+    up, or the result is typed out in red, flashes and the table shakes."""
+    dealer, live = g["dealer"], {**g, "result": ""}  # results stay hidden until the dealer is done
+    kw = {"hide": False, "chips": start}
+    frames = arrive(live, "dealer", TURN, dealer=dealer[:2], footer="dealer's turn", **kw)
+    up, two = hand_value(dealer[:1]), hand_value(dealer[:2])
+    frames += [[blackjack_inline(live, dealer=dealer[:2], dtotal=str(up + (two - up) * s // 3), footer="dealer's turn", **kw), 110, None]
+               for s in (1, 2, 3)]
+    for k in range(3, len(dealer) + 1):
+        frames += arrive(live, "dealer", (*LAND[:-1], (0, 5, False, 450, None)), dealer=dealer[:k], footer="dealer draws", **kw)
+    bets = sum(h["bet"] for h in g["hands"])
+    if not g["won"]:
+        word = "BUST!" if all(h["result"] == "bust" for h in g["hands"]) else "LOSE"
+        frames += [[blackjack_inline(g, chips=start, footer=RED.format(word[:k]) + "▌"), 120, "type"] for k in range(1, len(word) + 1)]
+        frames += [[blackjack_inline(g, footer=RED.format(word) if f % 2 else ALARM.format(word)), 150, None if f else "lose"] for f in range(6)]
+        red = tint(blackjack_inline(g), 91)
+        return frames + shake(red, None) + [[red, 180, None], [blackjack_inline(g), 180, None]]
+    natural = g["hands"][0]["result"] == "blackjack"
+    for s in range(1, 7):
+        chips = start + g["won"] * s // 6
+        footer = None
+        if natural:
+            footer = "".join(SHIMMER[(i + s) % len(SHIMMER)].format(c) for i, c in enumerate("✦ BLACKJACK ✦")) + f" · chips {chips}"
+        sound = ("win" if natural else "chips" if g["won"] > bets else None) if s == 1 else None
+        board = blackjack_inline(g, chips=chips, footer=footer)
+        # a win pulses green while the chips count; a push stays plain
+        frames.append([tint(board, 92) if g["won"] > bets and s % 2 else board, 110, sound])
+    return frames
+
+
+def tint(board, code):
+    """The table's rails, header and footer in one colour (an SGR code), for a win or a loss."""
+    rows = board.splitlines()
+    return "\n".join(f"\033[{code}m{row}{PLAIN}" if "═" in row or i == len(rows) - 1 else row for i, row in enumerate(rows))
+
+
+def blackjack_frames(old, g, cmd):
+    """Frames of [text, ms, sound] for a deal, a hit, a double, a split or a stand; none for a move that changed nothing."""
+    start = g["chips"] - g.get("won", 0) if g["result"] else g["chips"]
+    if old:
+        blackjack_upgrade(old)
+    if cmd == "new" or (cmd == "blackjack" and not old) or (cmd == "?d" and old and old["result"]):
+        player, dealer = g["hands"][0]["cards"], g["dealer"]
+        live, kw = {**g, "result": ""}, {"chips": start, "footer": "dealing…"}
+        frames = arrive(live, 0, LAND, hands=[player[:1]], dealer=[], **kw)
+        frames += arrive(live, "dealer", LAND, hands=[player[:1]], dealer=dealer[:1], **kw)
+        frames += arrive(live, 0, LAND, hands=[player], dealer=dealer[:1], **kw)
+        frames += arrive(live, "dealer", SLIDE, hands=[player], dealer=dealer, hide=True, **kw)
+        return frames + (blackjack_settle_frames(g, start) if g["result"] else [])
+    if not old or old["result"] or cmd not in ("?h", "?s", "?x", "?p") or len(g["log"]) <= len(old["log"]):
+        return []
+    at, hands = old["at"], [h["cards"] for h in g["hands"]]
+    live = {**g, "result": "", "at": at}  # the hand just played stays marked until its card is in
+    frames = []
+    if cmd == "?p":
+        frames = [[blackjack_inline(live, hands=[cards[:1] for cards in hands], chips=start), 300, "card"]]
+        frames += arrive(live, 0, LAND, hands=[hands[0], hands[1][:1]], chips=start)
+        frames += arrive(live, 1, LAND, hands=hands, chips=start)
+    elif cmd in ("?h", "?x"):
+        frames = arrive(live, at, ((0, 0, True, 90, "card"), (0, 2, True, 90, None), *TURN), hands=hands, chips=start)
+    return frames + (blackjack_settle_frames(g, start) if g["result"] else [])
+
+
+# --- commands ---
+
+MOVE = {"wordle": wordle_move, "hangman": hangman_move, "blackjack": blackjack_move}
+RENDER = {"wordle": wordle_render, "hangman": hangman_render, "blackjack": blackjack_render}
+INLINE = {"wordle": wordle_inline, "hangman": hangman_inline, "blackjack": blackjack_inline}  # what a move prints into the chat
+
+
+def letters_used(tried, target):
+    tried = set(tried)
+
+    def row(label, letters):
+        return f"{label}: " + (" ".join(sorted(letters)).upper() or "none")
+
+    return "\n".join([
+        row("in the word", tried & set(target)),
+        row("not in it", tried - set(target)),
+        row("untried", set("abcdefghijklmnopqrstuvwxyz") - tried),
+    ])
+
+
+USED = {
+    "wordle": lambda g: letters_used("".join(g["guesses"]), g["answer"]),
+    "hangman": lambda g: letters_used(g["tried"], g["word"]),
+    "blackjack": lambda g: f"{len(g['deck'])} cards left in the deck · chips {g['chips']}",
+}
+# per game: example move, what a move does, what .! shows, what .new does
+HELP = {
+    "wordle": (".?crane", "guess a five-letter word", "letters used so far", "new word"),
+    "hangman": (".?e", "guess one letter", "letters used so far", "new word"),
+    "blackjack": (".?h .?s .?x .?p .?d", "hit, stand, double, split, deal the next hand", "cards left and chips", "new hand, the bet is lost"),
+}
+
+
+def help_text(name):
+    move, does, used, new = HELP[name]
+    rows = [(move, does), *([(".coach", "your plays against the basic-strategy chart")] if name == "blackjack" else []), (".!", used), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"),
+            (".wordle .blackjack .hangman", "switch game, each one is saved")]
+    return "\n".join([f"{name.upper()} commands", *(f"{cmd}  {what}" for cmd, what in rows)])
+
+
+def new_game(name, old):
+    if name == "wordle":
+        return {"answer": random.choice(words(5, 5)), "guesses": []}
+    if name == "hangman":
+        return {"word": random.choice(words(6, 10)), "tried": ""}
+    g = {"chips": (old or {}).get("chips", 100)}
+    blackjack_deal(g)
+    return g
+
+
+def command(state, cmd):
+    """Apply one dot-command (without the dot) to state and return the text to show in the chat."""
+    cmd = cmd.lower()
+    if cmd == "off":
+        state["active"] = None
+        return "game hidden"
+    if cmd == "mute":
+        state["mute"] = not state.get("mute")
+        return "sound off, .mute turns it back on" if state["mute"] else "sound on"
+    if cmd in GAMES:
+        state["active"] = cmd
+        if cmd not in state:
+            state[cmd] = new_game(cmd, None)
+        return f"{cmd} on · .? lists commands\n{INLINE[cmd](state[cmd])}"
+    name = state.get("active")
+    if not name:
+        return "pick a game: .wordle .blackjack .hangman"
+    if cmd == "?":
+        return help_text(name)
+    if cmd == "!":
+        return USED[name](state[name])
+    if cmd == "coach":
+        if name != "blackjack":
+            return "the coach is for .blackjack"
+        return f"{coach(state[name])}\n{INLINE[name](state[name])}"
+    if cmd == "new":
+        state[name] = new_game(name, state[name])
+        reply = f"new {name}"
+    else:
+        reply = MOVE[name](state[name], cmd[1:])
+    board = INLINE[name](state[name])
+    return board if reply == "ok" else f"{reply}\n{board}"
+
+
+# --- response-time estimate ---
+
+def bucket(chars):
+    return 0 if chars < 100 else 1 if chars < 500 else 2
+
+
+def estimate(chars):
+    """Median seconds of recent turns with a similar prompt length, or None with no history."""
+    # shortcut: prompt length is a weak predictor, add features if the estimates are useless
+    try:
+        with open(f"{DATA}/turns.jsonl") as f:
+            turns = [json.loads(line) for line in f]
+    except (OSError, ValueError):
+        return None
+    same = [t["duration"] for t in turns if bucket(t["chars"]) == bucket(chars)][-20:]
+    recent = same or [t["duration"] for t in turns][-20:]
+    return statistics.median(recent) if recent else None
+
+
+def suggest(est):
+    return ".blackjack" if est < 20 else ".hangman" if est < 90 else ".wordle"
+
+
+def pending_path(sid):
+    return f"{DATA}/pending/{sid}.json"
+
+
+# --- entry points ---
+
+def play(cmd, flash):
+    """Apply one dot-command (without the dot) to the saved state and return the reply."""
+    state = read_json(f"{DATA}/state.json") or {}
+    reply = command(state, cmd)
+    name = state.get("active")
+    board = INLINE[name](state[name]) if name else ""
+    # The chat does not show replies while Claude is busy, so the statusline
+    # repeats whatever is not already on the board for a few seconds.
+    extra = reply[: len(reply) - len(board)].strip() if board and reply.endswith(board) else reply
+    state["flash"] = {"text": extra, "at": time.time()} if flash and extra else None
+    write_json(f"{DATA}/state.json", state)
+    return reply
+
+
+def shake(board, sound):
+    """The board nudged right and back twice, for a guess that did not count or a lost hand."""
+    shifted = "\n".join(" " + row for row in board.splitlines())
+    return [[shifted, 80, sound], [board, 80, None], [shifted, 80, None], [board, 80, None]]
+
+
+def animate(before, after, cmd, reply):
+    """What the mod plays: frames of [text, ms, sound] ending on the reply; no sounds when muted."""
+    name, frames = after.get("active"), []
+    old, new = before.get(name), after.get(name)
+    if name == "hangman" and cmd.startswith("?") and old and len(new["tried"]) > len(old["tried"]):
+        frames, sound = hangman_frames(new)
+        frames = [[text, ms, sound if i == 0 else None] for i, (text, ms) in enumerate(frames)]
+    elif name == "wordle" and cmd.startswith("?") and old and len(new["guesses"]) > len(old["guesses"]):
+        frames = wordle_frames(new)
+    elif name == "wordle" and reply.startswith("guess five"):
+        frames = shake(wordle_inline(new), "miss")
+    elif name == "blackjack":
+        frames = blackjack_frames(old, new, cmd)
+    if after.get("mute"):
+        frames = [[text, ms, None] for text, ms, _ in frames]
+    return {"frames": [*frames, [reply, 0, None]]}
+
+
+def mod():
+    """A dot-command from the Claude Code mod (argv[2]); prints, as JSON, the frames its band plays."""
+    match = COMMAND.match(sys.argv[2] if len(sys.argv) > 2 else "")
+    if match:
+        before = read_json(f"{DATA}/state.json") or {}
+        reply = play(match.group(1), flash=False)  # the band shows the whole reply, nothing to flash
+        print(json.dumps(animate(before, read_json(f"{DATA}/state.json"), match.group(1).lower(), reply)))
+
+
+def estimate_cmd():
+    """Seconds the turn for a prompt of argv[2] characters is likely to take; prints nothing with no history."""
+    est = estimate(int(sys.argv[2]))
+    if est:
+        print(round(est))
+
+
+def add_kept(state, seconds, today):
+    """Add a turn the user spent playing to today's total, starting over on a new day; returns minutes."""
+    kept = state.get("kept") or {}
+    total = (kept.get("seconds", 0) if kept.get("date") == today else 0) + seconds
+    state["kept"] = {"date": today, "seconds": total}
+    return round(total / 60)
+
+
+def kept_cmd():
+    """The mod reports a turn of argv[2] seconds the user played through; prints today's minutes."""
+    state = read_json(f"{DATA}/state.json") or {}
+    minutes = add_kept(state, max(0.0, float(sys.argv[2])), time.strftime("%Y-%m-%d"))
+    write_json(f"{DATA}/state.json", state)
+    print(minutes)
+
+
+def prompt_hook():
+    data = json.load(sys.stdin)
+    text, sid = data.get("prompt", "").strip(), data.get("session_id", "")
+    match = COMMAND.match(text)
+    if match:
+        reply = play(match.group(1), flash=True)
+        print(json.dumps({
+            "decision": "block",
+            # Claude Code draws block notices yellow; a colour reset per line undoes it for our text.
+            "reason": "\n".join(PLAIN + line for line in reply.splitlines()),
+            "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True},
+        }))
+    elif SAFE_ID.match(sid):
+        # A message sent mid-turn restarts the clock; rare enough to accept.
+        # No stdout here: anything printed would be added to Claude's context.
+        write_json(pending_path(sid), {"start": time.time(), "chars": len(text), "estimate": estimate(len(text))})
+
+
+def stop_hook():
+    sid = json.load(sys.stdin).get("session_id", "")
+    if not SAFE_ID.match(sid):
+        return
+    turn = read_json(pending_path(sid))
+    if not turn:
+        return
+    os.remove(pending_path(sid))
+    with open(f"{DATA}/turns.jsonl", "a") as f:
+        f.write(json.dumps({"chars": turn["chars"], "duration": round(time.time() - turn["start"], 1)}) + "\n")
+
+
+def statusline():
+    try:
+        sid = json.load(sys.stdin).get("session_id", "")
+    except ValueError:
+        sid = ""
+    parts = []
+    turn = read_json(pending_path(sid)) if SAFE_ID.match(sid) else None
+    est = turn and turn.get("estimate")
+    if turn:
+        elapsed = int(time.time() - turn["start"])
+        # An interrupted turn never reports its end; hide a clock that is clearly dead.
+        if elapsed < 1800:
+            parts.append(f"{elapsed}s / ~{round(est)}s" if est else f"{elapsed}s")
+    state = read_json(f"{DATA}/state.json") or {}
+    name = state.get("active")
+    if name:
+        parts.append(RENDER[name](state[name]))
+    elif est:
+        parts.append(f"try {suggest(est)}")
+    else:
+        parts.append("games: .wordle .blackjack .hangman")
+    print(" │ ".join(parts))
+    flash = state.get("flash")
+    if flash and time.time() - flash["at"] < 20:
+        print(flash["text"])
+
+
+if __name__ == "__main__":
+    entry = {"prompt": prompt_hook, "stop": stop_hook, "statusline": statusline, "mod": mod,
+             "estimate": estimate_cmd, "kept": kept_cmd}.get(sys.argv[1] if len(sys.argv) > 1 else "")
+    if not entry:
+        sys.exit("usage: interlude.py prompt | stop | statusline | mod <command> | estimate <chars> | kept <seconds>")
+    entry()

@@ -1,0 +1,1 @@
+{ "name": "interlude", "version": "0.1.0", "description": "Dot-command games in a band above the prompt", "types": "./types/index.d.ts" }

@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Run with: python3 test_interlude.py"""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+
+import interlude as il
+
+il.DATA = tempfile.mkdtemp()  # keep tests away from the real game state
+
+
+def run(entry, payload):
+    sys.stdin = io.StringIO(json.dumps(payload))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        entry()
+    return out.getvalue()
+
+
+# word list
+assert all(w.isalpha() and w.islower() for w in il.words(1, 99))
+assert len(il.words(5, 5)) > 100 and len(il.words(6, 10)) > 50
+
+# wordle scoring, including repeated letters
+assert il.wordle_score("crane", "crane") == "ggggg"
+assert il.wordle_score("eerie", "crane") == "xxyxg"
+assert il.wordle_score("allay", "label") == "yyyxx"
+
+# blackjack hand values
+assert il.hand_value(["A♠", "K♦"]) == 21
+assert il.hand_value(["A♠", "A♦", "9♣"]) == 21
+assert il.hand_value(["A♠", "9♦", "5♣"]) == 15
+assert il.hand_value(["T♠", "K♦", "5♣"]) == 25
+
+
+def hand(player, dealer, deck=(), chips=90):
+    return {"chips": chips, "hands": [{"cards": list(player), "bet": 10}], "at": 0, "dealer": list(dealer),
+            "deck": list(deck), "result": "", "won": 0, "log": []}
+
+
+g = hand(["T♠", "9♦"], ["T♥", "7♣"])
+assert il.blackjack_move(g, "s") == "ok" and g["result"] == "win" and g["chips"] == 110
+g = hand(["T♠", "9♦"], ["T♥", "7♣"], ["5♣"])
+il.blackjack_move(g, "h")
+assert g["result"] == "bust" and g["chips"] == 90
+g = hand(["A♠", "K♦"], ["9♥", "7♣"])
+il.blackjack_settle(g)
+assert g["result"] == "blackjack" and g["chips"] == 115
+g = hand(["T♠", "8♦"], ["T♥", "6♣"], ["5♦"])
+il.blackjack_move(g, "s")
+assert g["result"] == "lose" and g["dealer"] == ["T♥", "6♣", "5♦"]
+g = hand(["T♠", "9♦"], ["T♥", "9♣"])
+il.blackjack_move(g, "s")
+assert g["result"] == "push" and g["chips"] == 100
+g = hand(["7♠", "7♦", "7♥"], ["A♥", "K♣"])
+il.blackjack_settle(g)
+assert g["result"] == "lose"  # a two-card 21 beats a three-card 21
+assert il.blackjack_move(g, "h") == "hand over, .?d to deal"
+il.blackjack_move(g, "d")
+assert len(g["hands"][0]["cards"]) == 2 and len(g["deck"]) == 48 and g["log"] == []
+g = {"chips": 5}
+il.blackjack_deal(g)
+assert g["chips"] in (90, 115, 100)  # broke resets to 100 before the bet
+
+# hangman
+g = {"word": "planet", "tried": ""}
+assert il.hangman_move(g, "pl") == "one letter at a time, e.g. .?e"
+for c in "planet":
+    assert il.hangman_move(g, c) == "ok"
+assert il.hangman_won(g) and il.hangman_move(g, "z") == il.OVER
+g = {"word": "planet", "tried": ""}
+il.hangman_move(g, "z")
+assert il.hangman_move(g, "z") == "already tried z" and il.hangman_lives(g) == 5
+for c in "qxwvu":
+    il.hangman_move(g, c)
+assert il.hangman_lives(g) == 0 and "it was planet" in il.hangman_render(g)
+assert il.hangman_figure(0)[1:4] == ["  │    ", "  │     ", "  │     "]
+assert il.hangman_figure(6)[1:4] == ["  │   O", "  │  /|\\", "  │  / \\"]
+assert il.hangman_figure(3)[2] == "  │  /| "  # body parts arrive in order
+board = il.hangman_inline({"word": "planet", "tried": "pz"}).splitlines()
+assert board[0] == "HANGMAN" and board[-3:] == ["P _ _ _ _ _", "✗ Z", "5 lives · .?letter"]
+
+# blackjack table
+art = il.cards_art(["T♠", "A♥"], hidden={1})
+assert art == [" ┌─────┐ ┌─────┐", " │10   │ │░░░░░│", " │  ♠  │ │░░░░░│", " │   10│ │░░░░░│", " └─────┘ └─────┘"]
+assert il.RED.format("♥") in il.cards_art(["A♥"])[2]
+g = hand(["T♠", "9♦"], ["T♥", "7♣"])
+assert " " + il.DEALER.format("DEALER 10 + ?") in il.blackjack_inline(g).splitlines() and "░" in il.blackjack_inline(g)
+assert " " + il.YOU.format("YOU 19") in il.blackjack_inline(g).splitlines()
+il.blackjack_move(g, "s")
+assert il.blackjack_inline(g).endswith("WIN · chips 110 · .?d deal · .coach") and "░" not in il.blackjack_inline(g)
+g = hand(["T♠", "9♦"], ["T♥", "7♣"], ["5♣"])
+il.blackjack_move(g, "h")
+assert il.blackjack_inline(g).endswith(il.RED.format("BUST!") + " · chips 90 · .?d deal · .coach")
+assert il.cards_art(["T♠", "A♥"], hidden={1}, motion=(3, 0))[1] == " │10   │    ││"  # a card on its way in
+
+# which messages are taken from Claude
+for taken in (".wordle", ".?crane", ".?h", ".NEW", ".off", ".?", ".!"):
+    assert il.COMMAND.match(taken), taken
+for passed in (".gitignore", ".gitignore is broken", "fix .env", ". wordle", ".", ".!!", ".?cr4ne", "wordle"):
+    assert not il.COMMAND.match(passed), passed
+
+# command flow: the same commands in every game
+state = {}
+assert il.command(state, "?h").startswith("pick a game") and il.command(state, "?").startswith("pick a game")
+assert il.command(state, "wordle").startswith("wordle on") and "6 left" in il.command(state, "wordle")
+state["wordle"]["answer"] = "crane"
+assert il.command(state, "?abc").startswith("guess five letters")
+assert il.command(state, "?slate") == "WORDLE\n⬛⬛🟩⬛🟩 SLATE\n5 left · .?guess"
+assert il.command(state, "!") == "in the word: A E\nnot in it: L S T\nuntried: " + " ".join("BCDFGHIJKMNOPQRUVWXYZ")
+assert state["wordle"]["guesses"] == ["slate"]  # .! and .? change nothing
+for _ in range(5):
+    il.command(state, "?slate")
+assert il.command(state, "?crane").startswith(il.OVER) and "answer CRANE" in il.wordle_render(state["wordle"])
+assert il.command(state, "new").startswith("new wordle") and state["wordle"]["guesses"] == []
+il.command(state, "?crane")
+for name, move in (("wordle", ".?crane"), ("hangman", ".?e"), ("blackjack", ".?h .?s .?x .?p .?d")):
+    il.command(state, name)
+    listing = il.command(state, "?").splitlines()
+    assert listing[0] == f"{name.upper()} commands" and listing[1].startswith(move)
+    coach = [".coach"] if name == "blackjack" else []
+    assert [row.split()[0] for row in listing[2:]] == [*coach, ".!", ".?", ".new", ".off", ".mute", ".wordle"]
+assert il.command(state, "coach").startswith("COACH") and il.COMMAND.match(".coach")
+assert "cards left in the deck" in il.command(state, "!")
+state["hangman"] = {"word": "planet", "tried": "az"}
+il.command(state, "hangman")
+assert il.command(state, "!").startswith("in the word: A\nnot in it: Z\nuntried: B C D")
+il.command(state, "hangman")
+assert state["active"] == "hangman" and len(state["wordle"]["guesses"]) == 1  # switching keeps the other game
+assert il.command(state, "off") == "game hidden" and state["active"] is None
+
+# estimate
+assert il.estimate(50) is None
+with open(f"{il.DATA}/turns.jsonl", "w") as f:
+    for chars, duration in ((50, 10), (60, 20), (70, 30), (300, 100)):
+        f.write(json.dumps({"chars": chars, "duration": duration}) + "\n")
+assert il.estimate(10) == 20 and il.estimate(400) == 100
+assert il.estimate(900) == 25  # empty bucket falls back to all turns
+assert (il.suggest(5), il.suggest(40), il.suggest(200)) == (".blackjack", ".hangman", ".wordle")
+
+# hooks and statusline end to end
+assert run(il.prompt_hook, {"session_id": "s1", "prompt": "fix the bug"}) == ""  # nothing leaks into context
+assert il.read_json(il.pending_path("s1"))["estimate"] == 20
+assert "try .hangman" in run(il.statusline, {"session_id": "s1"})
+assert not os.path.exists(f"{il.DATA}/state.json")
+reply = json.loads(run(il.prompt_hook, {"session_id": "s1", "prompt": ".blackjack"}))
+assert reply["decision"] == "block" and reply["reason"].startswith(il.PLAIN + "blackjack on")
+assert f"\n{il.PLAIN}═══════ BLACKJACK" in reply["reason"]  # every line starts with a colour reset
+assert il.wordle_inline({"answer": "crane", "guesses": ["eerie"]}) == "WORDLE\n⬛⬛🟨⬛🟩 EERIE\n5 left · .?guess"
+assert json.loads(run(il.prompt_hook, {"session_id": "s1", "prompt": ".off"}))["reason"] == il.PLAIN + "game hidden"
+run(il.prompt_hook, {"session_id": "s1", "prompt": ".blackjack"})
+assert il.read_json(il.pending_path("s1"))["chars"] == 11  # a game command does not restart the clock
+assert "BLACKJACK you" in run(il.statusline, {"session_id": "s1"})
+run(il.prompt_hook, {"session_id": "../x", "prompt": "hello"})
+assert os.listdir(f"{il.DATA}/pending") == ["s1.json"]  # unsafe session id is ignored
+run(il.stop_hook, {"session_id": "s1"})
+assert not os.path.exists(il.pending_path("s1"))
+with open(f"{il.DATA}/turns.jsonl") as f:
+    assert json.loads(f.readlines()[-1])["chars"] == 11
+for name in il.GAMES:
+    run(il.prompt_hook, {"session_id": "s1", "prompt": f".{name}"})
+    assert name.upper() in run(il.statusline, {"session_id": "s1"})
+run(il.prompt_hook, {"session_id": "s1", "prompt": ".?e"})
+assert il.read_json(f"{il.DATA}/state.json")["flash"] is None  # a plain move has nothing extra to flash
+run(il.prompt_hook, {"session_id": "s1", "prompt": ".!"})
+assert "untried:" in run(il.statusline, {"session_id": "s1"})  # replies also flash under the board
+saved = il.read_json(f"{il.DATA}/state.json")
+saved["flash"]["at"] -= 60
+il.write_json(f"{il.DATA}/state.json", saved)
+assert run(il.statusline, {"session_id": "none"}).count("\n") == 1  # and the flash expires
+
+# the mod entry point prints the reply and leaves nothing to flash
+sys.argv = ["interlude.py", "mod", ".!"]
+assert "untried:" in run(il.mod, {})
+assert il.read_json(f"{il.DATA}/state.json")["flash"] is None
+sys.argv = ["interlude.py", "mod", "fix the bug"]
+assert run(il.mod, {}) == ""
+
+# hangman animations: a hit glows in, a miss shakes, a win shimmers, a loss reveals the word
+g = {"word": "banana", "tried": "zn"}
+frames, sound = il.hangman_frames(g)
+assert sound == "hit" and len(frames) == 2  # one frame per copy of N
+assert frames[0][0].count(il.GLOW.format("N")) == 1 and frames[1][0].count(il.GLOW.format("N")) == 2
+frames, sound = il.hangman_frames({"word": "banana", "tried": "nz"})
+assert sound == "miss" and len(frames) == 6 and frames[0][0].startswith(" ")  # shaken right
+assert il.RED.format("O") in frames[0][0] and "O" not in frames[1][0]  # the head blinks
+frames, sound = il.hangman_frames({"word": "banana", "tried": "nab"})
+assert sound == "win" and any("✦ solved ✦" in f[0] for f in frames)
+frames, sound = il.hangman_frames({"word": "banana", "tried": "acdefgh"})
+assert sound == "lose" and il.RED.format("N") in frames[-1][0]
+assert il.RED.format("B") in il.hangman_inline({"word": "banana", "tried": "acdefgh"})  # stays red at rest
+
+# the mod gets frames ending on the reply, and no sound once muted
+il.write_json(f"{il.DATA}/state.json", {"active": "hangman", "hangman": {"word": "banana", "tried": ""}})
+sys.argv = ["interlude.py", "mod", ".?n"]
+out = json.loads(run(il.mod, {}))
+assert out["frames"][0][2] == "hit" and len(out["frames"]) == 3 and out["frames"][-1][0].startswith("HANGMAN")
+sys.argv = ["interlude.py", "mod", ".?n"]
+assert len(json.loads(run(il.mod, {}))["frames"]) == 1  # already tried: nothing to animate
+sys.argv = ["interlude.py", "mod", ".mute"]
+assert "sound off" in run(il.mod, {})
+sys.argv = ["interlude.py", "mod", ".?z"]
+out = json.loads(run(il.mod, {}))
+assert not any(f[2] for f in out["frames"]) and len(out["frames"]) == 7
+
+# wordle tiles turn one by one; a bad guess shakes; a win shimmers
+w = {"answer": "crane", "guesses": ["slate"]}
+frames = il.wordle_frames(w)
+assert len(frames) == 5 and all(f[2] == "flip" for f in frames) and "⬜⬜⬜⬜" in frames[0][0]
+assert il.wordle_frames({"answer": "crane", "guesses": ["crane"]})[-1][2] is None
+assert any(f[2] == "win" for f in il.wordle_frames({"answer": "crane", "guesses": ["crane"]}))
+assert il.wordle_frames({"answer": "crane", "guesses": ["slate"] * 6})[5][2] == "lose"
+il.write_json(f"{il.DATA}/state.json", {"active": "wordle", "wordle": {"answer": "crane", "guesses": []}})
+sys.argv = ["interlude.py", "mod", ".?abc"]
+assert len(json.loads(run(il.mod, {}))["frames"]) == 5  # four shake frames and the reply
+
+# blackjack: dealt card by card, a hit turns over, standing plays the dealer out and counts the chips
+b = {"chips": 90, "player": ["9♠", "7♥"], "dealer": ["T♣", "6♦"], "deck": ["5♠", "K♥", "2♣"], "result": ""}
+old = json.loads(json.dumps(b))
+il.blackjack_move(b, "s")  # dealer draws 2 to 18, beats 16
+frames = il.blackjack_frames(old, b, "?s")
+assert [f[2] for f in frames if f[2]] == ["flip", "card", "type", "type", "type", "type", "lose"] and b["result"] == "lose"
+assert any(il.RED.format("LO") + "▌" in f[0] for f in frames)  # the result is typed out
+assert any(il.ALARM.format("LOSE") in f[0] for f in frames) and any("\033[91m═" in f[0] for f in frames)  # flashes red
+assert any("DEALER 12" in f[0] for f in frames)  # the dealer's total counts up from 10 to 16
+flip = next(i for i, f in enumerate(frames) if f[2] == "flip")
+assert 900 <= sum(f[1] for f in frames[:flip + 1]) <= 2000  # the hole card takes 1-2 s to turn
+b = {"chips": 90, "player": ["9♠", "7♥"], "dealer": ["T♣", "7♦"], "deck": ["4♠"], "result": ""}
+old = json.loads(json.dumps(b))
+il.blackjack_move(b, "h")  # 20 against the dealer's 17
+frames = il.blackjack_frames(old, b, "?h")
+assert any("░░░░░" in f[0] and "YOU 16" in f[0] for f in frames) and "YOU 20" in frames[-1][0]  # lands face down, turns
+il.blackjack_move(b, "s")
+frames = il.blackjack_frames({**old, "player": b["hands"][0]["cards"]}, b, "?s")
+assert b["result"] == "win" and "chips 110" in frames[-1][0] and any(f[2] == "chips" for f in frames)
+assert any("\033[92m═" in f[0] for f in frames)  # a win pulses green
+assert il.blackjack_frames(b, b, "?h") == []
+deal = il.blackjack_frames(None, hand(["9♠", "7♥"], ["T♣", "7♦"]), "blackjack")
+slide = deal[-len(il.SLIDE):]
+assert 2000 <= sum(f[1] for f in deal) <= 3000 and 1000 <= sum(f[1] for f in slide) <= 2000
+assert all("10 + ?" in f[0] and "7" not in f[0].splitlines()[3] for f in slide)  # the hole card never shows its face
+g = hand(["T♠", "9♦"], ["T♥", "7♣"], ["5♣"])
+old = json.loads(json.dumps(g))
+il.blackjack_move(g, "h")
+frames = il.blackjack_frames(old, g, "?h")
+assert [f[2] for f in frames].count("type") == 5 and any(il.ALARM.format("BUST!") in f[0] for f in frames)
+
+# double, split, the dealer's peek
+g = hand(["5♠", "6♦"], ["T♥", "7♣"], ["9♣"])
+assert il.blackjack_move(g, "x") == "ok" and g["result"] == "win" and g["chips"] == 120  # 20 bet, 40 back
+assert il.blackjack_move(hand(["5♠", "6♦", "2♣"], ["T♥", "7♣"]), "x").startswith("double only")
+g = hand(["8♠", "8♦"], ["T♥", "7♣"], ["T♣", "3♠", "T♦"])  # cards are drawn from the end
+assert il.blackjack_move(g, "p") == "ok" and g["chips"] == 80 and [h["cards"] for h in g["hands"]] == [["8♠", "T♦"], ["8♦", "3♠"]]
+assert g["at"] == 0 and any("◂" in row and "hand 1" in row for row in il.blackjack_inline(g).splitlines())
+old = json.loads(json.dumps(g))
+il.blackjack_move(g, "s")
+assert g["at"] == 1 and not g["result"] and il.blackjack_frames(old, g, "?s") == []
+il.blackjack_move(g, "h")  # 8 3 T makes 21 and ends the second hand
+assert g["result"] == "win / win" and g["chips"] == 120 and g["won"] == 40
+assert [row for row in il.blackjack_inline(g).splitlines() if "hand 2" in row][0].endswith("· WIN")
+assert il.blackjack_move(hand(["8♠", "9♦"], ["T♥", "7♣"]), "p").startswith("split only")
+g = hand(["A♠", "A♦"], ["T♥", "7♣"], ["2♦", "9♣"])
+old = json.loads(json.dumps(g))
+il.blackjack_move(g, "p")  # split aces take one card each, then the hand settles
+assert g["result"] == "win / lose" and g["chips"] == 100
+assert il.blackjack_frames(old, g, "?p")[0][2] == "card"
+g = {"chips": 50}
+il.random.seed(3)
+for _ in range(300):  # a dealer natural ends the hand before any move
+    il.blackjack_deal(g)
+    assert g["result"] or il.hand_value(g["dealer"]) != 21
+
+# a table saved before splits still loads
+saved = {"chips": 90, "player": ["T♠", "6♦"], "dealer": ["T♥", "7♣"], "deck": ["5♣"], "result": ""}
+assert "YOU 16" in il.blackjack_inline(saved) and saved["hands"] == [{"cards": ["T♠", "6♦"], "bet": 10, "result": ""}]
+done = {"chips": 110, "player": ["T♠", "9♦"], "dealer": ["T♥", "7♣"], "deck": [], "result": "win"}
+assert "WIN · chips 110" in il.blackjack_inline(done)  # a finished hand too
+assert "you T♠ 6♦" not in il.blackjack_render(saved) and "you 10♠ 6♦ =16" in il.blackjack_render(saved)
+
+
+# the chart, spot-checked against the Wizard of Odds image, as this table's rules allow it
+def best(cards, up, chips=90):
+    return il.chart_play(hand(cards, [up, "2♣"], chips=chips))
+
+
+assert best(["T♠", "6♦"], "K♥") == "h" and best(["T♠", "6♦"], "6♥") == "s"  # 16 vs 10 is Rh: no surrender here
+assert best(["T♠", "6♦", "A♣"], "6♥") == "s" and best(["5♠", "6♦"], "A♥") == "x" and best(["5♠", "6♦", "A♣"], "A♥") == "h"
+assert best(["A♠", "7♦"], "3♥") == "x" and best(["A♠", "5♦", "2♣"], "3♥") == "s" and best(["A♠", "7♦"], "9♥") == "h"  # Ds
+assert best(["4♠", "4♦"], "5♥") == "x" and best(["2♠", "2♦"], "2♥") == "h"  # Pd and Ph without doubling after a split
+assert best(["9♠", "9♦"], "7♥") == "s" and best(["9♠", "9♦"], "8♥") == "p" and best(["7♠", "7♦"], "T♥") == "s"
+assert best(["T♠", "K♦"], "6♥") == "s" and best(["8♠", "8♦"], "T♥", chips=0) == "h"  # tens and short chips read as totals
+assert il.situation(hand(["8♠", "8♦"], ["T♥", "2♣"])) == "8s vs 10" and il.situation(hand(["A♠", "7♦"], ["3♥", "2♣"])) == "soft 18 vs 3"
+
+# .coach grades each play this hand, or says what the chart wants next
+g = hand(["T♠", "6♦"], ["T♥", "7♣"], ["5♣"])
+il.blackjack_move(g, "s")
+assert g["log"] == [["hard 16 vs 10", "s", "h"]] and g["result"] == "lose"
+text = il.coach(g)
+assert il.RED.format("✗") in text and "you stand   chart hit" in text and text.endswith("0 of 1 by the book")
+assert il.coach(hand(["T♠", "2♦"], ["5♥", "7♣"])).endswith("→ hard 12 vs 5: chart says stand")
+
+# time kept in the session adds up through the day and starts over the next
+s = {}
+assert il.add_kept(s, 90, "2026-12-01") == 2
+assert il.add_kept(s, 90, "2026-12-01") == 3 and s["kept"]["seconds"] == 180
+assert il.add_kept(s, 30, "2026-12-02") == 0 and s["kept"] == {"date": "2026-12-02", "seconds": 30}
+sys.argv = ["interlude.py", "kept", "120"]
+assert run(il.kept_cmd, {}).strip() == "2"
+assert il.read_json(f"{il.DATA}/state.json")["active"]  # saving the total keeps the games
+sys.argv = ["interlude.py", "estimate", "11"]
+assert run(il.estimate_cmd, {}).strip().isdigit()  # the stop hook above logged one turn
+
+print("all tests passed")

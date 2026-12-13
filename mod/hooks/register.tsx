@@ -1,0 +1,211 @@
+import { atom, read, update } from 'claude-code'
+import type { Hook, Register, Timer } from 'claude-code'
+
+import type { Focus } from '../types'
+
+const PYTHON = '/opt/homebrew/bin/python3'
+const SCRIPT = '/Users/ronith/Documents/Projects/interlude/interlude.py'
+// Same pattern as COMMAND in interlude.py
+const COMMAND = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach)$/i
+// The colour codes interlude.py paints with; 0 resets
+const SGR = /\x1b\[([\d;]*)m/
+const FG: Record<string, string> = {
+  '30': '#000000', '91': '#ff5f5f', '92': '#5fd75f', '93': '#ffd75f', '94': '#5f87ff', '95': '#d75fd7', '96': '#5fd7d7', '97': '#ffffff',
+}
+const BG: Record<string, string> = { '41': '#d70000', '42': '#5fd75f', '43': '#ffd75f', '100': '#808080' }
+const BAR = 10
+
+const board = atom({ plugin: 'interlude', key: 'board' } as const, '')
+const focus = atom({ plugin: 'interlude', key: 'focus' } as const, {
+  startedAt: 0, now: 0, estimate: 0, doneAt: 0, keptMinutes: 0,
+} as Focus)
+
+type Engine = Parameters<Hook<'prompt.submit'>>[0]
+
+const python = async ($: Engine, args: string[]) => {
+  const { exitCode, stdout, stderr } = await $.process.run([PYTHON, SCRIPT, ...args])
+  return exitCode ? { failed: `interlude.py failed: ${stderr.trim()}`, out: '' } : { failed: '', out: stdout.trimEnd() }
+}
+
+const kept = (f: Focus) => (f.keptMinutes ? ` · ${f.keptMinutes} min kept in session today` : '')
+
+// The line above the board: Claude's progress while it works, a nudge back once it has replied
+const focusLine = (f: Focus, hasBoard: boolean) => {
+  if (!f.startedAt) {
+    return ''
+  }
+  if (f.doneAt) {
+    return hasBoard ? `✓ Claude replied, back to it${kept(f)}` : ''
+  }
+  const seconds = Math.round((f.now - f.startedAt) / 1000)
+  const invite = hasBoard ? '' : ' · play while you wait: .wordle .hangman .blackjack'
+  if (!f.estimate) {
+    return `Claude working · ${seconds}s${kept(f)}${invite}`
+  }
+  const filled = Math.min(BAR, Math.round((seconds / f.estimate) * BAR))
+  const late = seconds > f.estimate ? ' running long' : ''
+  return `Claude working ${'▓'.repeat(filled)}${'░'.repeat(BAR - filled)} ${seconds}s / ~${f.estimate}s${late}${kept(f)}${invite}`
+}
+
+// set when a move is played during a turn; only those turns count as time kept
+let played = false
+// the frames still to show of the last move's animation; a new move cuts them short
+let frameTimers: Timer[] = []
+
+// interlude.py owns the rules, the saved games and the animation frames; the band shows them in turn
+const play = async ($: Engine, cmd: string) => {
+  const { failed, out } = await python($, ['mod', cmd])
+  const f = await read($, focus)
+  played ||= Boolean(f.startedAt && !f.doneAt)
+  frameTimers.forEach(t => t.cancel())
+  frameTimers = []
+
+  if (failed || !out) {
+    await update($, board, () => failed)
+    return
+  }
+
+  const { frames } = JSON.parse(out) as { frames: [string, number, string | null][] }
+
+  let at = 0
+  for (const [text, ms, sound] of frames) {
+    const shown = /^\.off$/i.test(cmd) ? '' : text
+    const show = () => {
+      if (sound) {
+        $.audio.play({ asset: `sounds/${sound}.wav` }).catch(() => undefined)
+      }
+      return update($, board, () => shown)
+    }
+    if (at === 0) {
+      await show()
+    } else {
+      frameTimers.push($.clock.after(at, () => void show()))
+    }
+    at += ms
+  }
+}
+
+// One row of the board as Text runs, following its colour codes
+const styled = (Text: (props: { color?: string; backgroundColor?: string; children?: unknown }) => unknown, row: string) => {
+  const runs: unknown[] = []
+  let color: string | undefined
+  let bg: string | undefined
+  row.split(SGR).forEach((part, i) => {
+    if (i % 2) {
+      for (const code of (part || '0').split(';')) {
+        if (code === '0') {
+          color = bg = undefined
+        }
+        color = FG[code] ?? color
+        bg = BG[code] ?? bg
+      }
+    } else if (part) {
+      runs.push(color || bg ? <Text color={color} backgroundColor={bg}>{part}</Text> : part)
+    }
+  })
+  return <Text>{runs}</Text>
+}
+
+export const register: Register = on => {
+  let clearBox = false
+  let tick: Timer | undefined
+
+  on('session.start', async ($, e, next) => {
+    const { out } = await python($, ['kept', '0'])
+    await update($, focus, f => ({ ...f, keptMinutes: Number(out) || 0 }))
+
+    return next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      return next(e)
+    }
+
+    const now = await $.clock.now()
+    const { out } = await python($, ['estimate', String(e.text.length)])
+    played = false
+    await update($, focus, f => ({ ...f, startedAt: now, now, estimate: Number(out) || 0, doneAt: 0 }))
+    tick?.cancel()
+    // Each tick redraws the band, so the bar moves during long tool calls too
+    tick = $.clock.every(1000, async () => {
+      const at = await $.clock.now()
+      await update($, focus, f => ({ ...f, now: at }))
+    })
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId !== undefined) {
+      return next(e)
+    }
+
+    tick?.cancel()
+    tick = undefined
+    const now = await $.clock.now()
+    const f = await read($, focus)
+    const { out } = played && f.startedAt ? await python($, ['kept', String((now - f.startedAt) / 1000)]) : { out: '' }
+    await update($, focus, g => ({ ...g, now, doneAt: now, keptMinutes: out ? Number(out) || g.keptMinutes : g.keptMinutes }))
+
+    return next(e)
+  })
+
+  // Space: a command followed by a space is played and never becomes a prompt
+  on('prompt.edit', async ($, e, next) => {
+    const draft = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
+    const cmd = draft.slice(0, -1)
+
+    if (!draft.endsWith(' ') || !COMMAND.test(cmd)) {
+      return next(e)
+    }
+
+    const emptied = await next({ ...e, text: '', cursor: 0, start: 0, end: 0, inputText: '' })
+    await play($, cmd)
+
+    return emptied
+  })
+
+  // Enter: the prompt is dropped, which Claude Code announces in yellow
+  on('prompt.submit', async ($, e, next) => {
+    const cmd = e.text.trim()
+
+    if (!COMMAND.test(cmd)) {
+      return next(e)
+    }
+
+    clearBox = true
+    await play($, cmd)
+
+    return { drop: '' }
+  })
+
+  // The engine puts a dropped prompt back in the box; empty it again
+  on('prompt.change', async ($, e, next) => {
+    if (clearBox && COMMAND.test(e.text.trim())) {
+      clearBox = false
+      await $.prompt.fill({ text: '' })
+    }
+
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const text = await read($, board)
+    const line = focusLine(await read($, focus), Boolean(text))
+
+    if (e.props.hasSurvey || (!text && !line)) {
+      return next(e)
+    }
+
+    const { Box, Text } = $.ui.resolve(e)
+    const done = line.startsWith('✓')
+
+    return (
+      <Box flexDirection="column">
+        {line ? <Text color={done ? 'green' : undefined} bold={done} dimColor={!done}>{line}</Text> : null}
+        {text.split('\n').filter(Boolean).map(row => styled(Text, row))}
+      </Box>
+    )
+  })
+}
