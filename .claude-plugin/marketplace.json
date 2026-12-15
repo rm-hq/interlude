@@ -1,0 +1,12 @@
+{
+  "name": "interlude",
+  "description": "Small terminal games to play while Claude works",
+  "owner": { "name": "Ronith Menneni" },
+  "plugins": [
+    {
+      "name": "interlude",
+      "source": "./mod",
+      "description": "Wordle, Hangman and Blackjack in a band above the prompt, played with dot-commands while Claude works"
+    }
+  ]
+}

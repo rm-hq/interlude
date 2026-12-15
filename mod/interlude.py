@@ -1413,9 +1413,36 @@ def statusline():
         print(flash["text"])
 
 
+def unhook(path=os.path.expanduser("~/.claude/settings.json")):
+    """Take a hand-made install out of settings.json once the plugin is installed: the plugin-folder env entry, the
+    prompt and stop hooks and the statusline that run interlude.py. Everything else stays; a backup is kept first."""
+    with open(path) as f:
+        settings = json.load(f)
+    backup = f"{path}.bak-interlude-{time.strftime('%Y%m%d-%H%M%S')}"
+    with open(backup, "w") as f:
+        json.dump(settings, f, indent=2)
+    env = settings.get("env", {})
+    dirs = [d for d in env.get("CLAUDE_CODE_PLUGIN_DIRS", "").split(os.pathsep) if d and "interlude" not in d]
+    if "CLAUDE_CODE_PLUGIN_DIRS" in env:
+        if dirs:
+            env["CLAUDE_CODE_PLUGIN_DIRS"] = os.pathsep.join(dirs)
+        else:
+            del env["CLAUDE_CODE_PLUGIN_DIRS"]
+    for event, groups in list(settings.get("hooks", {}).items()):
+        for group in groups:
+            group["hooks"] = [h for h in group.get("hooks", []) if "interlude.py" not in h.get("command", "")]
+        settings["hooks"][event] = [g for g in groups if g["hooks"]]
+        if not settings["hooks"][event]:
+            del settings["hooks"][event]
+    if "interlude.py" in (settings.get("statusLine") or {}).get("command", ""):
+        del settings["statusLine"]
+    write_json(path, settings)
+    print(f"interlude's hand-made setup removed; backup at {backup}")
+
+
 if __name__ == "__main__":
     entry = {"prompt": prompt_hook, "stop": stop_hook, "statusline": statusline, "mod": mod,
-             "estimate": estimate_cmd, "kept": kept_cmd, "redraw": redraw}.get(sys.argv[1] if len(sys.argv) > 1 else "")
+             "estimate": estimate_cmd, "kept": kept_cmd, "redraw": redraw, "unhook": unhook}.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if not entry:
-        sys.exit("usage: interlude.py prompt | stop | statusline | mod <command> [columns rows] | redraw <columns> <rows> | estimate <chars> | kept <seconds>")
+        sys.exit("usage: interlude.py prompt | stop | statusline | mod <command> [columns rows] | redraw <columns> <rows> | estimate <chars> | kept <seconds> | unhook")
     entry()

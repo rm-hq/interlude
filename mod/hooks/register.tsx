@@ -3,8 +3,6 @@ import type { Hook, Register, Timer } from 'claude-code'
 
 import type { Focus } from '../types'
 
-const PYTHON = '/opt/homebrew/bin/python3'
-const SCRIPT = '/Users/ronith/Documents/Projects/interlude/interlude.py'
 // Same pattern as COMMAND in interlude.py
 const COMMAND = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach)$/i
 // The colour codes interlude.py paints with; 0 resets
@@ -22,9 +20,16 @@ const focus = atom({ plugin: 'interlude', key: 'focus' } as const, {
 
 type Engine = Parameters<Hook<'prompt.submit'>>[0]
 
+// interlude.py ships beside this folder's plugin.json; python3 is whichever the PATH finds
 const python = async ($: Engine, args: string[]) => {
-  const { exitCode, stdout, stderr } = await $.process.run([PYTHON, SCRIPT, ...args])
-  return exitCode ? { failed: `interlude.py failed: ${stderr.trim()}`, out: '' } : { failed: '', out: stdout.trimEnd() }
+  try {
+    const { exitCode, stdout, stderr } = await $.process.run(
+      ['/usr/bin/env', 'python3', `${$.plugin.root}/interlude.py`, ...args], { timeoutMs: 5000 })
+    const last = stderr.trim().split('\n').pop() ?? ''
+    return exitCode ? { failed: `interlude: python3 failed (${last})`, out: '' } : { failed: '', out: stdout.trimEnd() }
+  } catch {
+    return { failed: 'interlude: python3 did not start or took over 5 s', out: '' }
+  }
 }
 
 const kept = (f: Focus) => (f.keptMinutes ? ` · ${f.keptMinutes} min kept in session today` : '')

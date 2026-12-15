@@ -1,1 +1,9 @@
-{ "name": "interlude", "version": "0.1.0", "description": "Dot-command games in a band above the prompt", "types": "./types/index.d.ts" }
+{
+  "name": "interlude",
+  "version": "0.2.0",
+  "description": "Wordle, Hangman and Blackjack in a band above the prompt, played with dot-commands while Claude works",
+  "author": { "name": "Ronith Menneni" },
+  "homepage": "https://github.com/17ronith/interlude",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

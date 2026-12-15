@@ -7,7 +7,8 @@ import os
 import sys
 import tempfile
 
-import interlude as il
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "mod"))
+import interlude as il  # noqa: E402
 
 il.DATA = tempfile.mkdtemp()  # keep tests away from the real game state
 
@@ -486,3 +487,11 @@ sys.argv = ["interlude.py", "estimate", "11"]
 assert run(il.estimate_cmd, {}).strip().isdigit()  # the stop hook above logged one turn
 
 print("all tests passed")
+
+# unhook takes out only interlude's own entries
+fake = os.path.join(il.DATA, "settings.json")
+il.write_json(fake, {"env": {"CLAUDE_CODE_PLUGIN_DIRS": "/x/interlude/mod", "KEEP": "1"}, "statusLine": {"command": "python3 /x/interlude.py statusline"},
+                    "hooks": {"Stop": [{"hooks": [{"command": "python3 /x/interlude.py stop"}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "rtk hook claude"}]}]}})
+with contextlib.redirect_stdout(io.StringIO()):
+    il.unhook(fake)
+assert il.read_json(fake) == {"env": {"KEEP": "1"}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "rtk hook claude"}]}]}}
