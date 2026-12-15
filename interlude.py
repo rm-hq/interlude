@@ -577,17 +577,21 @@ def blackjack_upgrade(g):
 
 
 def blackjack_deal(g):
-    chips = g.get("chips", 100)
-    if chips < BET:
-        chips = 100  # broke: start over
+    chips, note = g.get("chips", 100), None
+    if chips < BET:  # broke: start over, and count it
+        chips, g["resets"] = 100, g.get("resets", 0) + 1
+        note = f"broke · chips reset to 100 · reset #{g['resets']}"
     deck = [r + s for r in "A23456789TJQK" for s in "♠♥♦♣"]
     random.shuffle(deck)
     g.pop("player", None)
     g.update(chips=chips - BET, hands=[{"cards": deck[:2], "bet": BET}], at=0, dealer=deck[2:4], deck=deck[4:],
              result="", won=0, log=[])
-    # the dealer peeks: a natural on either side ends the hand at once
-    if hand_value(deck[:2]) == 21 or hand_value(deck[2:4]) == 21:
+    # the dealer peeks: a natural on either side ends the hand at once; under an ace the peek waits for insurance
+    if hand_value(deck[:2]) == 21 or (hand_value(deck[2:4]) == 21 and deck[2][0] != "A"):
         blackjack_settle(g)
+    elif deck[2][0] == "A":
+        g["offer"] = True
+    return note
 
 
 def blackjack_settle(g):
@@ -598,7 +602,7 @@ def blackjack_settle(g):
         while hand_value(dealer) < 17:
             dealer.append(g["deck"].pop())
     d = hand_value(dealer)
-    g["won"] = 0
+    g["won"] = 3 * (BET // 2) if g.pop("insured", False) and dealer_natural else 0  # the stake back and 2:1
     for h in hands:
         p, bet = hand_value(h["cards"]), h["bet"]
         if p > 21:
@@ -619,14 +623,19 @@ def blackjack_settle(g):
 
 
 def can_double(g):
-    """Only on the first two cards of an unsplit hand (no doubling after a split)."""
-    return not g["result"] and len(g["hands"]) == 1 and len(g["hands"][0]["cards"]) == 2 and g["chips"] >= BET
+    """On a hand's first two cards, split hands too, but not split aces (they get one card)."""
+    return not g["result"] and len(g["hands"][g["at"]]["cards"]) == 2 and g["chips"] >= BET and not split_aces(g)
 
 
 def can_split(g):
     """A first pair of equal value, once a hand."""
     cards = g["hands"][0]["cards"]
-    return can_double(g) and card_value(cards[0]) == card_value(cards[1])
+    return can_surrender(g) and card_value(cards[0]) == card_value(cards[1]) and g["chips"] >= BET
+
+
+def can_surrender(g):
+    """Late surrender: the first two cards of an unsplit hand."""
+    return not g["result"] and len(g["hands"]) == 1 and len(g["hands"][0]["cards"]) == 2
 
 
 def split_aces(g):
@@ -643,7 +652,9 @@ def blackjack_next(g):
     blackjack_settle(g)
 
 
-MOVES = ".?h hit · .?s stand · .?x double · .?p split"
+MOVES = ".?h hit · .?s stand · .?x double · .?p split · .?r surrender · .?i insurance"
+INSURANCE = ("Insurance pays 2:1, so it only pays off if the hole card is a 10 more than 1 time in 3. "
+             "From one deck that's at best 16 in 49, just under. Don't take it.")
 
 
 def blackjack_move(g, arg):
@@ -651,16 +662,34 @@ def blackjack_move(g, arg):
     if g["result"]:
         if arg != "d":
             return "hand over, .?d to deal"
-        blackjack_deal(g)
-        return "ok"
-    if arg not in ("h", "s", "x", "p"):
+        return blackjack_deal(g) or "ok"
+    if arg not in ("h", "s", "x", "p", "r", "i"):
         return MOVES
     if arg == "x" and not can_double(g):
-        return "double only on your first two cards, with 10 chips to spare"
+        return "double only on a hand's first two cards, with 10 chips to spare"
     if arg == "p" and not can_split(g):
         return "split only a first pair, once a hand, with 10 chips to spare"
-    g["log"].append([situation(g), arg, chart_play(g), chart_why(g)])
+    if arg == "r" and not can_surrender(g):
+        return "surrender only on your first two cards, before a split"
+    if arg == "i" and not g.get("offer"):
+        return "insurance only when the dealer shows an ace, before your first move"
+    if g.pop("offer", False):  # insured or not, the dealer now peeks under the ace
+        if arg == "i":
+            g["chips"] -= BET // 2
+            g["insured"] = True
+            g["log"].append(["insurance vs A", "i", "n", INSURANCE, *([True] if g.pop("hinted", False) else [])])
+        if hand_value(g["dealer"]) == 21:
+            blackjack_settle(g)
+            return "the dealer has blackjack" + (" · insurance pays 15" if arg == "i" else "")
+        if arg == "i":
+            return "no dealer blackjack · the 5 for insurance is lost"
+    g["log"].append([situation(g), arg, chart_play(g), chart_why(g), *([True] if g.pop("hinted", False) else [])])
     hand = g["hands"][g["at"]]
+    if arg == "r":  # half the bet back, the hand is over
+        hand["result"], g["won"] = "surrender", hand["bet"] // 2
+        g["chips"] += g["won"]
+        g["result"] = "surrender"
+        return "ok"
     if arg == "p":
         g["chips"] -= BET
         first, second = hand["cards"]
@@ -734,7 +763,7 @@ PAIRS = {  # the chart has no row for 5s or tens: those are read as hard 10 and 
     "A": "P P P P P P P P P P",
 }
 UP = ("2", "3", "4", "5", "6", "7", "8", "9", "T", "A")
-PLAY = {"h": "hit", "s": "stand", "x": "double", "p": "split"}
+PLAY = {"h": "hit", "s": "stand", "x": "double", "p": "split", "r": "surrender", "n": "no insurance"}
 
 
 def chart_code(g):
@@ -749,10 +778,11 @@ def chart_code(g):
 
 
 def chart_play(g):
-    """The chart's move for the hand in play, as this table's rules allow it: no surrender, no doubling after a split."""
-    double = "x" if can_double(g) else None
-    return {"H": "h", "S": "s", "Dh": double or "h", "Ds": double or "s", "P": "p", "Ph": "h", "Pd": double or "h",
-            "Rh": "h", "Rs": "s"}[chart_code(g)]
+    """The chart's move for the hand in play, as this table's rules allow it: doubling after a split is allowed (so
+    Ph and Pd split), surrender only on the first two cards."""
+    double, give_up = "x" if can_double(g) else None, "r" if can_surrender(g) else None
+    return {"H": "h", "S": "s", "Dh": double or "h", "Ds": double or "s", "P": "p", "Ph": "p", "Pd": "p",
+            "Rh": give_up or "h", "Rs": give_up or "s"}[chart_code(g)]
 
 
 def chart_why(g):
@@ -760,10 +790,10 @@ def chart_why(g):
     cards, code, best = g["hands"][g["at"]]["cards"], chart_code(g), chart_play(g)
     total, soft, up = hand_value(cards), is_soft(cards), card_value(g["dealer"][0])
     dealer = "an ace" if up == 11 else f"a {up}"
+    if best == "r":
+        return f"Your {total} against {dealer} loses more often than not. Surrender: give up half the bet, keep the other half."
     if code in ("Rh", "Rs"):
-        return f"The chart says surrender here. This table has no surrender, so the chart's fallback is to {PLAY[best]}."
-    if code in ("Ph", "Pd"):
-        return f"The chart splits here only if you may double after a split. You can't here, so: {PLAY[best]}."
+        return f"The chart surrenders here, but only on your first two cards. The next best move: {PLAY[best]}."
     if best == "p":
         if cards[0][0] == "A":
             return "Two aces together are a weak 12. Split them: each ace starts its own hand toward 21."
@@ -798,27 +828,32 @@ def situation(g):
     return f"{'soft' if is_soft(cards) else 'hard'} {hand_value(cards)} vs {up}"
 
 
-DID = {"h": "hit", "s": "stood", "x": "doubled", "p": "split"}
+DID = {"h": "hit", "s": "stood", "x": "doubled", "p": "split", "r": "surrendered", "i": "took insurance"}
 
 
 def coach(g):
     """While a hand is live: the chart's next move first, then why. After it: the score, then each play, with the
-    reason under any miss."""
+    reason under any miss. A play made right after asking is marked hinted and left out of the score."""
     blackjack_upgrade(g)
-    right = sum(entry[1] == entry[2] for entry in g["log"])
-    score = f"{right} of {len(g['log'])} by the book"
+    graded = [entry for entry in g["log"] if len(entry) < 5]
+    right = sum(entry[1] == entry[2] for entry in graded)
+    hinted = len(g["log"]) - len(graded)
+    score = f"{right} of {len(graded)} by the book" + (f" · {hinted} hinted, not counted" if hinted else "")
     if not g["result"]:
         best = chart_play(g)
         rows = [f"COACH {GOOD.format(f'▶ .?{best}  {PLAY[best]}')} · {situation(g)}", f"  {WHY.format(chart_why(g))}"]
+        if g.get("offer"):
+            rows += [f"  {GOOD.format('no insurance')} · {WHY.format(INSURANCE)}"]
         return "\n".join(rows + ([f"  so far: {score}"] if g["log"] else []))
     if not g["log"]:
         return "COACH · no plays to grade this hand · next: .?d"
     rows = [f"COACH · {score} · next: .?d"]
     for where, did, best, *why in g["log"][-5:]:  # a hand rarely has more; the newest matter most
+        hint = " · hinted" if len(why) > 1 else ""
         if did == best:
-            rows.append(f"{GOOD.format('✓')} {where} · you {DID[did]}")
+            rows.append(f"{GOOD.format('✓')} {where} · you {DID[did]}{hint}")
         else:
-            rows.append(f"{RED.format('✗')} {where} · you {DID[did]} · chart: {PLAY[best]}")
+            rows.append(f"{RED.format('✗')} {where} · you {DID[did]} · chart: {PLAY[best]}{hint}")
             rows += [f"  {WHY.format(why[0])}"] if why else []
     return "\n".join(rows)
 
@@ -964,7 +999,8 @@ def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=N
         blocks = [[a + " " * (width - len(visible(a))) + "   " + b.lstrip() for a, b in zip(*blocks)]]
     rows += [line for block in blocks for line in block]
     if not footer:
-        moves = "\033[2m.?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
+        moves = ("\033[2m.?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
+                 + (" · .?r surrender" if can_surrender(g) else "") + (" · .?i insure" if g.get("offer") else ""))
         words = " / ".join(result_word(h["result"]) for h in g["hands"]) if over else ""
         footer = f"{words} · chips {chips} · .?d deal · .coach" if over else moves + PLAIN
     if banner is None:
@@ -1039,7 +1075,7 @@ def blackjack_frames(old, g, cmd):
         frames += arrive(live, 0, LAND, hands=[player], dealer=dealer[:1], **kw)
         frames += arrive(live, "dealer", SLIDE, hands=[player], dealer=dealer, hide=True, **kw)
         return frames + (blackjack_settle_frames(g, start) if g["result"] else [])
-    if not old or old["result"] or cmd not in ("?h", "?s", "?x", "?p") or len(g["log"]) <= len(old["log"]):
+    if not old or old["result"] or cmd not in ("?h", "?s", "?x", "?p", "?r", "?i") or len(g["log"]) <= len(old["log"]):
         return []
     at, hands = old["at"], [h["cards"] for h in g["hands"]]
     live = {**g, "result": "", "at": at}  # the hand just played stays marked until its card is in
@@ -1134,19 +1170,19 @@ def letters_used(tried, target):
 USED = {
     "wordle": lambda g: letters_used("".join(g["guesses"]), g["answer"]),
     "hangman": lambda g: letters_used(g["tried"], g["word"]),
-    "blackjack": lambda g: f"{len(g['deck'])} cards left in the deck · chips {g['chips']}",
 }
 # per game: example move, what a move does, what .! shows, what .new does
 HELP = {
     "wordle": (".?crane", "guess a five-letter word", "letters used so far", "new word"),
     "hangman": (".?e", "guess a letter, or the whole word (a wrong word costs a life)", "letters used so far", "new word"),
-    "blackjack": (".?h .?s .?x .?p .?d", "hit, stand, double, split, deal the next hand", "cards left and chips", "new hand, the bet is lost"),
+    "blackjack": (".?h .?s .?x .?p .?r .?i .?d", "hit, stand, double, split, surrender, insurance, deal the next hand", None,
+                  "new hand, the bet is lost"),
 }
 
 
 def help_text(name):
     move, does, used, new = HELP[name]
-    rows = [(move, does), *([(".coach", "the chart's next move, or your plays graded (Wizard of Odds basic strategy)")] if name == "blackjack" else []), (".!", used), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"),
+    rows = [(move, does), *([(".coach", "the chart's next move, or your plays graded (Wizard of Odds basic strategy)")] if name == "blackjack" else []), *([(".!", used)] if used else []), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"),
             (".wordle .blackjack .hangman", "switch game, each one is saved")]
     return "\n".join([f"{name.upper()} commands", *(f"{cmd}  {what}" for cmd, what in rows)])
 
@@ -1186,10 +1222,11 @@ def command(state, cmd):
     if cmd == "?":
         return help_text(name)
     if cmd == "!":
-        return USED[name](state[name])
+        return USED[name](state[name]) if name in USED else f"no .! in {name}"
     if cmd == "coach":
         if name != "blackjack":
             return "the coach is for .blackjack"
+        state[name]["hinted"] = not state[name]["result"]  # the next play was told, so it isn't graded
         return f"{coach(state[name])}\n{INLINE[name](state[name])}"
     if cmd == "new":
         reply = f"new {name}"

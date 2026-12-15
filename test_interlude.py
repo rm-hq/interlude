@@ -63,7 +63,28 @@ il.blackjack_move(g, "d")
 assert len(g["hands"][0]["cards"]) == 2 and len(g["deck"]) == 48 and g["log"] == []
 g = {"chips": 5}
 il.blackjack_deal(g)
-assert g["chips"] in (90, 115, 100)  # broke resets to 100 before the bet
+assert g["chips"] in (90, 115, 100) and g["resets"] == 1  # broke resets to 100 before the bet, and it's counted
+g["chips"] = 0
+assert il.blackjack_move({**g, "result": "lose"}, "d") == "broke · chips reset to 100 · reset #2"
+
+# surrender, double after a split, insurance
+g = hand(["T♠", "6♦"], ["T♥", "7♣"])
+assert il.blackjack_move(g, "r") == "ok" and g["result"] == "surrender" and g["chips"] == 95
+assert il.blackjack_move(hand(["T♠", "2♦", "4♣"], ["T♥", "7♣"]), "r").startswith("surrender only")
+g = hand(["8♠", "8♦"], ["6♥", "T♣"], ["9♥", "3♦", "2♣", "T♠"])
+il.blackjack_move(g, "p")  # 8 T, then 8 2: the 10 may double
+il.blackjack_move(g, "s")
+assert g["at"] == 1 and il.can_double(g) and il.blackjack_move(g, "x") == "ok" and g["hands"][1]["bet"] == 20
+g = hand(["T♠", "7♦"], ["A♥", "K♣"])
+g["offer"] = True
+assert il.blackjack_move(g, "i") == "the dealer has blackjack · insurance pays 15" and g["chips"] == 100  # 90 - 5 + 15
+g = hand(["T♠", "7♦"], ["A♥", "6♣"], ["9♣"])
+g["offer"] = True
+assert il.blackjack_move(g, "i") == "no dealer blackjack · the 5 for insurance is lost" and g["chips"] == 85 and not g["result"]
+assert il.blackjack_move(g, "i").startswith("insurance only")
+g = hand(["T♠", "7♦"], ["A♥", "K♣"])
+g["offer"] = True
+assert il.blackjack_move(g, "h") == "the dealer has blackjack" and g["result"] == "lose" and len(g["hands"][0]["cards"]) == 2
 
 # hangman
 g = {"word": "planet", "tried": ""}
@@ -137,14 +158,15 @@ assert il.command(state, "new") == "new wordle\n" + il.wordle_inline(state["word
 assert il.command(state, "new").startswith("new wordle · the last one counted as a loss") and state["stats"]["wordle"]["played"] == 2
 assert len(state["recent"]["wordle"]) == 3 and len(set(state["recent"]["wordle"])) == 3  # no answer twice in a row
 il.command(state, "?crane")
-for name, move in (("wordle", ".?crane"), ("hangman", ".?e"), ("blackjack", ".?h .?s .?x .?p .?d")):
+for name, move in (("wordle", ".?crane"), ("hangman", ".?e"), ("blackjack", ".?h .?s .?x .?p .?r .?i .?d")):
     il.command(state, name)
     listing = il.command(state, "?").splitlines()
     assert listing[0] == f"{name.upper()} commands" and listing[1].startswith(move)
     coach = [".coach"] if name == "blackjack" else []
-    assert [row.split()[0] for row in listing[2:]] == [*coach, ".!", ".?", ".new", ".off", ".mute", ".wordle"]
+    used = [] if name == "blackjack" else [".!"]  # blackjack has no .!
+    assert [row.split()[0] for row in listing[2:]] == [*coach, *used, ".?", ".new", ".off", ".mute", ".wordle"]
 assert il.command(state, "coach").startswith("COACH") and il.COMMAND.match(".coach")
-assert "cards left in the deck" in il.command(state, "!")
+assert il.command(state, "!") == "no .! in blackjack"
 state["hangman"] = {"word": "planet", "tried": "az"}
 il.command(state, "hangman")
 assert il.command(state, "!").startswith("in the word: A\nnot in it: Z\nuntried: B C D")
@@ -329,7 +351,7 @@ g = {"chips": 50}
 il.random.seed(3)
 for _ in range(300):  # a dealer natural ends the hand before any move
     il.blackjack_deal(g)
-    assert g["result"] or il.hand_value(g["dealer"]) != 21
+    assert g["result"] or il.hand_value(g["dealer"]) != 21 or g.get("offer")  # under an ace: after insurance
 
 # a table saved before splits still loads
 saved = {"chips": 90, "player": ["T♠", "6♦"], "dealer": ["T♥", "7♣"], "deck": ["5♣"], "result": ""}
@@ -344,22 +366,31 @@ def best(cards, up, chips=90):
     return il.chart_play(hand(cards, [up, "2♣"], chips=chips))
 
 
-assert best(["T♠", "6♦"], "K♥") == "h" and best(["T♠", "6♦"], "6♥") == "s"  # 16 vs 10 is Rh: no surrender here
+assert best(["T♠", "6♦"], "K♥") == "r" and best(["T♠", "6♦"], "6♥") == "s" and best(["T♠", "2♦", "4♣"], "K♥") == "h"  # Rh
 assert best(["T♠", "6♦", "A♣"], "6♥") == "s" and best(["5♠", "6♦"], "A♥") == "x" and best(["5♠", "6♦", "A♣"], "A♥") == "h"
 assert best(["A♠", "7♦"], "3♥") == "x" and best(["A♠", "5♦", "2♣"], "3♥") == "s" and best(["A♠", "7♦"], "9♥") == "h"  # Ds
-assert best(["4♠", "4♦"], "5♥") == "x" and best(["2♠", "2♦"], "2♥") == "h"  # Pd and Ph without doubling after a split
-assert best(["9♠", "9♦"], "7♥") == "s" and best(["9♠", "9♦"], "8♥") == "p" and best(["7♠", "7♦"], "T♥") == "s"
-assert best(["T♠", "K♦"], "6♥") == "s" and best(["8♠", "8♦"], "T♥", chips=0) == "h"  # tens and short chips read as totals
+assert best(["4♠", "4♦"], "5♥") == "p" and best(["2♠", "2♦"], "2♥") == "p"  # Pd and Ph: doubling after a split is allowed
+assert best(["9♠", "9♦"], "7♥") == "s" and best(["9♠", "9♦"], "8♥") == "p" and best(["7♠", "7♦"], "T♥") == "r"
+assert best(["T♠", "K♦"], "6♥") == "s" and best(["8♠", "8♦"], "T♥", chips=0) == "r"  # tens and short chips read as totals
 assert il.situation(hand(["8♠", "8♦"], ["T♥", "2♣"])) == "8s vs 10" and il.situation(hand(["A♠", "7♦"], ["3♥", "2♣"])) == "soft 18 vs 3"
 
 # .coach grades each play this hand, or says what the chart wants next
 g = hand(["T♠", "6♦"], ["T♥", "7♣"], ["5♣"])
 il.blackjack_move(g, "s")
-assert g["log"][0][:3] == ["hard 16 vs 10", "s", "h"] and g["result"] == "lose"
+assert g["log"][0][:3] == ["hard 16 vs 10", "s", "r"] and g["result"] == "lose"
 rows = il.coach(g).splitlines()
 assert rows[0] == "COACH · 0 of 1 by the book · next: .?d"  # the score and the next step come first
-assert rows[1] == il.RED.format("✗") + " hard 16 vs 10 · you stood · chart: hit"
-assert rows[2].startswith("  " + il.WHY.format("The chart says surrender here")[:-len(il.PLAIN)])  # 16 vs 10 is Rh: the reason names the fallback
+assert rows[1] == il.RED.format("✗") + " hard 16 vs 10 · you stood · chart: surrender"
+assert rows[2].startswith("  " + il.WHY.format("Your 16 against a 10 loses more often")[:-len(il.PLAIN)])  # 16 vs 10 is Rh
+assert "only on your first two cards" in il.coach(hand(["T♠", "2♦", "4♣"], ["T♥", "7♣"]))  # too late to surrender
+s3 = {"active": "blackjack", "blackjack": hand(["T♠", "9♦"], ["T♥", "7♣"], ["5♣"])}
+il.command(s3, "coach")
+il.command(s3, "?s")  # told, so not graded
+assert il.coach(s3["blackjack"]).splitlines()[0] == "COACH · 0 of 0 by the book · 1 hinted, not counted · next: .?d"
+assert il.coach(s3["blackjack"]).splitlines()[1].endswith("you stood · hinted") and "hinted" not in s3["blackjack"]
+g = hand(["T♠", "7♦"], ["A♥", "6♣"])
+g["offer"] = True
+assert "no insurance" in il.coach(g) and ".?i insure" in il.blackjack_inline(g)
 rows = il.coach(hand(["T♠", "2♦"], ["5♥", "7♣"])).splitlines()
 assert rows[0] == "COACH " + il.GOOD.format("▶ .?s  stand") + " · hard 12 vs 5" and "weak dealer card" in rows[1]
 assert "Only a 10-value card busts" in il.coach(hand(["T♠", "2♦"], ["2♥", "7♣"]))
@@ -405,7 +436,7 @@ sys.argv = ["interlude.py", "redraw", "360", "96"]
 tall = run(il.redraw, {})
 assert len(tall.splitlines()) <= 96 * il.BUDGET and len(tall.splitlines()) > 20  # a resize redraws the board to fit
 sys.argv = ["interlude.py", "mod", ".!", "80", "24"]
-assert "cards left" in run(il.mod, {})
+assert "no .! in blackjack" in run(il.mod, {})
 il.SIZE = None  # back to the default size for the rest
 il.SCALES.clear()
 

@@ -84,13 +84,30 @@ the band takes up to 43% of the terminal's height (see Scaling).
 
 - **Blackjack rework (2026-12-13):** a table is `{chips, hands: [{cards, bet, result}], at, dealer, deck, result, won, log}`;
   `blackjack_upgrade` converts saves with the old `player` key. Rules: single deck, dealer stands on 17, peeks for a natural
-  at the deal, 3:2, double on the first two cards only, one split (split aces get one card), no surrender, no doubling after a split.
+  at the deal, 3:2, double on a hand's first two cards, one split (split aces get one card). Since 2026-12-15 see Game gaps.
   `.coach` reads `HARD`/`SOFT`/`PAIRS`, copied cell by cell from Wizard of Odds' single-deck S17 chart image
   (`bj_1d_s17.gif`, copy in `~/.claude/interlude/backup-20261213/`); the user asked that it never be computed. `chart_play`
-  maps the chart's codes onto these rules (Rh→hit, Rs→stand, Ph→hit, Pd→double). Animations: cards land edge→half→whole
+  maps the chart's codes onto these rules (Ph/Pd→split; Rh/Rs→surrender on the first two cards, else hit/stand). Animations: cards land edge→half→whole
   (`LAND`), the hole card slides in and teases a turn (`SLIDE`, 1.4 s), reveals turn over (`TURN`) and the dealer total counts up;
   DEALER is bold magenta, YOU bold cyan; a lost hand types BUST!/LOSE in red (`type` sound), flashes white on red (`ALARM`, BG 41
   in the mod) and shakes. A split table is 22 rows tall. Backup of the pre-rework files: `~/.claude/interlude/backup-20261213/`.
+
+- **Game gaps (2026-12-15):** from a game-design review.
+  - Wordle and Hangman keep `state["stats"][game]` = `{played, won, streak, best, score}`, counted once per game
+    (`record`/`finish`, flag `counted`); `.new` mid-game counts as a loss. Each new game copies the stats in as `g["stats"]`
+    for its tail line.
+  - `state["recent"][game]` holds the last half-pool of answers, so none repeats soon (`new_game(name, state)`).
+  - Wordle rejects a repeated guess without using a try. Hangman takes a whole-word guess (`.?planet`): right wins,
+    wrong goes in `wrong_words` and costs a life (it has no animation of its own).
+  - Hangman score: +1 + lives left per win, -3 per loss, never below 0. Levels start at 15 and 35 (`LEVELS`); each level
+    draws from its third of `words.txt` (6-10 letters) plus `hard.txt` (rare-letter words), sorted by `difficulty`.
+    The tail shows the score and the next threshold; crossing one adds "LEVEL n · harder words" to the reply.
+  - Blackjack: the bet stays 10 (the user said no bet sizes). Going broke resets chips to 100 and counts `g["resets"]`
+    (the user plans to compare resets to a global average in v2). `.!` is gone from Blackjack.
+    `.?r` late surrender (half back), doubling after a split (not split aces), `.?i` insurance: under a dealer ace the
+    peek waits for the first move (`g["offer"]`); insurance costs 5 and pays 15 on a dealer natural. `.coach` advises
+    against insurance and grades taking it as a miss. A play made right after `.coach` is marked hinted (5th log item)
+    and left out of the score.
 
 - **Wordle rework (2026-12-13):** each letter sits on its tile (`tile`: green/yellow/grey background, `BLANK` light grey
   before it turns, `HOT` white on red; BG 47 added to the mod). A guess is typed into blank tiles (`type`), then each tile
