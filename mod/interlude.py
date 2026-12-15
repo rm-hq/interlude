@@ -73,32 +73,6 @@ def set_size(args):
         SCALES.clear()
 
 
-# A 3x5 pixel font (M and W 5 wide), drawn with half blocks: Wordle and Hangman letters.
-FONT = {
-    "A": ".#.|#.#|###|#.#|#.#", "B": "##.|#.#|##.|#.#|##.", "C": ".##|#..|#..|#..|.##", "D": "##.|#.#|#.#|#.#|##.",
-    "E": "###|#..|##.|#..|###", "F": "###|#..|##.|#..|#..", "G": ".##|#..|#.#|#.#|.##", "H": "#.#|#.#|###|#.#|#.#",
-    "I": "###|.#.|.#.|.#.|###", "J": "..#|..#|..#|#.#|.#.", "K": "#.#|#.#|##.|#.#|#.#", "L": "#..|#..|#..|#..|###",
-    "M": "#...#|##.##|#.#.#|#...#|#...#", "N": "#..#|##.#|#.##|#..#|#..#", "O": ".#.|#.#|#.#|#.#|.#.",
-    "P": "##.|#.#|##.|#..|#..", "Q": ".#.|#.#|#.#|##.|.##", "R": "##.|#.#|##.|#.#|#.#", "S": ".##|#..|.#.|..#|##.",
-    "T": "###|.#.|.#.|.#.|.#.", "U": "#.#|#.#|#.#|#.#|###", "V": "#.#|#.#|#.#|#.#|.#.",
-    "W": "#...#|#...#|#.#.#|##.##|#...#", "X": "#.#|#.#|.#.|#.#|#.#", "Y": "#.#|#.#|.#.|.#.|.#.", "Z": "###|..#|.#.|#..|###",
-    "0": "###|#.#|#.#|#.#|###", "1": "#|#|#|#|#", "2": "##.|..#|.#.|#..|###", "3": "##.|..#|.#.|..#|##.",
-    "4": "#.#|#.#|###|..#|..#", "5": "###|#..|##.|..#|##.", "6": ".##|#..|###|#.#|###", "7": "###|..#|.#.|.#.|.#.",
-    "8": "###|#.#|###|#.#|###", "9": "###|#.#|###|..#|##.",
-    "_": "...|...|...|...|###", "✗": "#.#|#.#|.#.|#.#|#.#", "─": "...|...|###|...|...", " ": "...|...|...|...|...",
-}
-
-
-def font_lines(text, g):
-    """`text` in the pixel font, each pixel g by g, as lines of half blocks; letters one pixel apart."""
-    grids = [FONT[ch].split("|") for ch in text]
-    rows = [".".join(grid[r] for grid in grids) for r in range(5)]
-    px = [[int(c == "#") for c in row for _ in range(g)] for row in rows for _ in range(g)]
-    if len(px) % 2:
-        px.append([0] * len(px[0]))
-    return ["".join(CELL[pair] for pair in zip(px[r], px[r + 1])) for r in range(0, len(px), 2)]
-
-
 # Card ranks drawn in thin strokes, 3 rows tall; `strokes` stretches them.
 RANK = {
     "A": ("╭─╮", "├─┤", "╵ ╵"), "2": ("╶─╮", "╭─╯", "╰─╴"), "3": ("╶─╮", "╶─┤", "╶─╯"), "4": ("╷ ╷", "╰─┤", "  ╵"),
@@ -107,9 +81,11 @@ RANK = {
     "Q": ("╭─╮", "│ │", "╰─╳"), "K": ("│╭╯", "├┤ ", "│╰╮"),
 }
 RIGHT, DOWN = set("─╶╭╰├┌└"), set("│╷╭╮├┤┐┌")  # strokes that carry on to the right, and down
-PIPS = {  # each suit as a little cluster of its own symbol, 5 wide and 3 tall
-    "♠": ("..#..", ".###.", "#####"), "♥": ("##.##", ".###.", "..#.."),
-    "♦": ("..#..", ".###.", "..#.."), "♣": ("..#..", "##.##", "..#.."),
+SUITS = {  # each suit drawn in lines, 6 wide and 5 tall
+    "♥": ("╭─╮╭─╮", "│ ╰╯ │", "╰╮  ╭╯", " ╰╮╭╯ ", "  ╰╯  "),
+    "♦": ("  ╱╲  ", " ╱  ╲ ", "╱    ╲", " ╲  ╱ ", "  ╲╱  "),
+    "♠": ("  ╱╲  ", " ╱  ╲ ", "╱    ╲", "╰─╮╭─╯", "  ╱╲  "),
+    "♣": (" ╭──╮ ", "╭┴╮╭┴╮", "╰─┤├─╯", "  ││  ", " ╱  ╲ "),
 }
 
 
@@ -125,11 +101,11 @@ def strokes(ch, g):
 
 
 def card_face(rank, suit, W, H):
-    """A big card's face: the rank top left in thin strokes and the suit bottom right as a cluster of pips, red for
-    hearts and diamonds."""
-    g = max(1, min((W - 4) // 7, H // 3))  # a "10" (2g+3 wide) and the pips (5g wide) side by side, the pips 3g tall
+    """A big card's face: the rank top left in thin strokes and the suit bottom right drawn in lines (just its
+    symbol when the card is too narrow for both), red for hearts and diamonds."""
+    g = max(1, min((W - 10) // 2, H // 3))  # a "10" (2g+3 wide) and the suit (6 wide) side by side
     rk = [" ".join(parts) for parts in zip(*(strokes(ch, g) for ch in rank))]
-    st = ["".join((suit if c == "#" else " ") * g for c in row) for row in PIPS[suit] for _ in range(g)]
+    st = list(SUITS[suit]) if len(rk[0]) + 7 <= W and H >= 5 else [suit]
     face = []
     for r in range(H):
         left = rk[r] if r < len(rk) else " " * len(rk[0])
@@ -137,23 +113,6 @@ def card_face(rank, suit, W, H):
         line = left + " " * (W - len(left) - len(right)) + right
         face.append(RED.format(line) if suit in "♥♦" else line)
     return face
-
-
-def letter_size():
-    """How big Hangman draws its letters: in block pixels beside the medium and large figures, else as text."""
-    return {1: 1, 2: 2}.get(figure_size(), 0)
-
-
-def spell(cells, gap=" "):
-    """Letters (each maybe wrapped in a colour code) as text, or in block pixels keeping each one's colour."""
-    g = letter_size()
-    if not g:
-        return gap.join(cells)
-    blocks = []
-    for s in cells:
-        code = re.match(r"(?:\033\[[\d;]*m)*", s).group()
-        blocks.append("\n".join(f"{code}{line}{PLAIN}" if code else line for line in font_lines(visible(s), g)))
-    return hjoin(blocks, " " * g)
 
 
 def hjoin(blocks, gap=" "):
@@ -234,10 +193,7 @@ def tile(code, c=" "):
     if k <= 1:
         return f"{code}{' ' * k}{c.upper()}{' ' * k}{PLAIN}"
     w, h = 4 * k - 1, 2 * k - 1
-    g = max(1, min((w - 2) // 5, 2 * h // 5))  # the letter in block pixels, as big as the tile allows
-    lines = font_lines(c.upper(), g) if c.upper() in FONT else [c.upper()]
-    top = (h - len(lines)) // 2
-    return "\n".join(f"{code}{(lines[r - top] if top <= r < top + len(lines) else ''):^{w}}{PLAIN}" for r in range(h))
+    return "\n".join(f"{code}{(c.upper() if r == h // 2 else ' '):^{w}}{PLAIN}" for r in range(h))
 
 
 def gap_tile():
@@ -503,7 +459,7 @@ def hangman_figure(wrong, red=None, drawn=None):
 def hangman_cells(g, glow=(), tint=None):
     """The word row: tried letters shown, `glow` positions lit green, a lost word's missing letters in red."""
     lost = hangman_lives(g) <= 0
-    return spell([
+    return " ".join([
         GLOW.format(c.upper()) if i in glow
         else tint(i, c.upper()) if tint
         else LETTER.format(c.upper()) if c in g["tried"]
@@ -525,7 +481,7 @@ def hangman_inline(g, cells=None, misses=None, red=None, shift=0, tail=None, dra
         rows = [f"{TITLE.format('HANGMAN')}  {word}", *figure]
     else:
         rows = [TITLE.format("HANGMAN"), *figure, word]
-    rows += [*([RED.format(f"✗ {wrong.upper()}") if not letter_size() else spell([RED.format(c) for c in f"✗ {wrong.upper()}"], "")] if wrong else []), tail or f"\033[{mood}m{hangman_tail(g)}{PLAIN}"]
+    rows += [*([RED.format(f"✗ {wrong.upper()}")] if wrong else []), tail or f"\033[{mood}m{hangman_tail(g)}{PLAIN}"]
     return "\n".join(" " * shift + r for r in rows)
 
 
@@ -933,13 +889,13 @@ def result_banner(result):
     """A finished single hand's result in block letters; none for a push."""
     if result == "blackjack":
         return big("BLACKJACK", lambda i: SHIMMER_CODES[i % 6])
-    words = {"bust": ("BUST!", "1;91"), "lose": ("LOSE", "1;91"), "win": ("WIN", "1;92")}
+    words = {"win": ("WIN", "1;92")}  # block letters only celebrate
     return big(words[result][0], lambda i: words[result][1]) if result in words else []
 
 
 SAMPLE = {  # each game's tallest everyday boards: fitted once per size so a game keeps one size
-    "blackjack": lambda: [blackjack_inline({"chips": 100, "hands": [{"cards": ["T♠", "2♦", "3♣", "4♥"], "bet": 10, "result": "bust"}],
-                                            "at": 0, "dealer": ["Q♥", "7♣", "A♠"], "deck": [], "result": "bust", "won": 0, "log": []})],
+    "blackjack": lambda: [blackjack_inline({"chips": 100, "hands": [{"cards": ["T♠", "2♦", "3♣", "4♥"], "bet": 10, "result": "win"}],
+                                            "at": 0, "dealer": ["Q♥", "7♣", "A♠"], "deck": [], "result": "win", "won": 20, "log": []})],
     "wordle": lambda: [wordle_inline({"answer": "crane", "guesses": ["slate"] * 6}),
                        wordle_inline({"answer": "crane", "guesses": ["slate"] * 5 + ["crane"]})],
     "hangman": lambda: [hangman_inline({"word": "planetary", "tried": "qxwvuz", "stats": {"score": 18}})],
@@ -1062,10 +1018,10 @@ def blackjack_settle_frames(g, start):
     bets = sum(h["bet"] for h in g["hands"])
     if not g["won"]:
         word = "BUST!" if all(h["result"] == "bust" for h in g["hands"]) else "LOSE"
-        frames += [[blackjack_inline(g, chips=start, footer=RED.format(word[:k]) + "▌", banner=big(word[:k], lambda i: "1;91")), 120, "type"]
+        frames += [[blackjack_inline(g, chips=start, footer=RED.format(word[:k]) + "▌", banner=[]), 120, "type"]
                    for k in range(1, len(word) + 1)]
         frames += [[blackjack_inline(g, footer=RED.format(word) if f % 2 else ALARM.format(word),
-                                     banner=big(word, lambda i: "1;91" if f % 2 else "1;97;41")), 150, None if f else "lose"] for f in range(6)]
+                                     banner=[]), 150, None if f else "lose"] for f in range(6)]
         red = tint(blackjack_inline(g), 91)
         return frames + shake(red, None) + [[red, 180, None], [blackjack_inline(g), 180, None]]
     natural = g["hands"][0]["result"] == "blackjack"

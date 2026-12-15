@@ -133,12 +133,13 @@ the band takes up to 43% of the terminal's height (see Scaling).
 - **Hangman figure (2026-12-13):** a miss draws the new part in stroke by stroke (`figure_strokes`: top down, outward
   from the body), in red, then it blinks while the board shakes; a loss flashes the whole figure red and leaves it red.
 
-- **Pixel font (2026-12-13):** `FONT` is a 3x5 pixel font (A-Z, 0-9, `_`, `✗`; M and W 5 wide) drawn by
-  `font_lines(text, g)` in half blocks, g pixels per pixel. Wordle tiles draw their letter in it, and Hangman spells the word and the misses in it beside the medium (g 1) and large (g 2) figures (`spell`).
-  Titles, labels and hint lines stay text.
-- **Card faces (2026-12-15):** cards never use the pixel font (the user asked). From scale 2 `card_face` draws the rank top
-  left in thin box-drawing strokes (`RANK`, stretched by `strokes(ch, g)`) and the suit bottom right as a cluster of its own
-  symbol (`PIPS`, each pip g by g); cards are 4k+3 wide there so a "10" and the pips fit side by side.
+- **Block letters only celebrate (user's rule, 2026-12-15):** the half-block `big()` letters appear only for a win:
+  BLACKJACK, WIN, SOLVED!. BUST!/LOSE are typed in plain red. The 3x5 pixel font (`FONT`, `spell`) is gone: Wordle tiles
+  and Hangman's word and misses are plain text again.
+- **Card faces (2026-12-15):** from scale 2 `card_face` draws the rank top left in thin box-drawing strokes (`RANK`,
+  stretched by `strokes(ch, g)`) and the suit bottom right as one line drawing (`SUITS`, 6x5). The user disliked suits
+  built from many small suit symbols. When a "10" and the drawing don't both fit, the suit is its plain symbol. Blackjack
+  is sized against a winning hand (`SAMPLE`), since only wins carry a banner.
 
 ## Rules from the user
 

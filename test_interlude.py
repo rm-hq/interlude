@@ -451,11 +451,13 @@ il.set_size([360, 96])
 big_card = il.cards_art(["T♠"])
 assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 6
 assert "10" not in "".join(big_card) and "█" not in "".join(big_card) and "╭" in "".join(big_card)  # a stroked rank, no pixels
-assert "♠♠♠♠♠" in "".join(big_card) and "\033[91m╭" in "".join(il.cards_art(["A♥"]))  # the suit in pips; red suits draw red
+assert "╱    ╲" in "".join(big_card) and "♠" not in "".join(big_card) and "\033[91m╭" in "".join(il.cards_art(["A♥"]))  # a drawn suit, red ones red
+assert all(len(set(map(len, shape))) == 1 for shape in il.SUITS.values())
 assert all(len(set(map(len, il.strokes(ch, g)))) == 1 and len(il.strokes(ch, g)) == 2 * g + 1 for ch in il.RANK for g in (1, 3))
-assert all(len(set(len(l) for l in il.font_lines(ch, 1))) == 1 for ch in il.FONT)  # every glyph is a clean block
-assert "█" in il.tile(il.TILE["g"], "a") and len(il.tile(il.TILE["g"], "a").split("\n")) == 2 * il.scale("wordle") - 1
-assert il.letter_size() == 2 and len(il.hangman_cells({"word": "planet", "tried": "p"}).split("\n")) == 5  # big letters
+assert "█" not in il.tile(il.TILE["g"], "a") and "A" in il.tile(il.TILE["g"], "a")  # letters are text, not blocks
+assert len(il.tile(il.TILE["g"], "a").split("\n")) == 2 * il.scale("wordle") - 1
+assert "\n" not in il.hangman_cells({"word": "planet", "tried": "p"})  # the word is one line of text
+assert il.result_banner("bust") == [] and il.result_banner("lose") == [] and len(il.result_banner("win")) > 2  # block letters only celebrate
 assert len(il.big("BUST!")) > 2 and il.wordle_frames({"answer": "crane", "guesses": ["slate", "crane"]})  # banners grow; frames still draw
 assert il.figure_size() == 2 and len(il.hangman_figure(6)) == 14 and "╭───╮" in il.visible(il.hangman_figure(6)[2])
 assert il.figure_strokes(2) == [(5, 11), (6, 10), (7, 9)]  # the left arm draws out from the shoulder
