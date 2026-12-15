@@ -136,8 +136,9 @@ the band takes up to 43% of the terminal's height (see Scaling).
 - **Block letters only celebrate (user's rule, 2026-12-15):** the half-block `big()` letters appear only for a win:
   BLACKJACK, WIN, SOLVED!. BUST!/LOSE are typed in plain red. The 3x5 pixel font (`FONT`, `spell`) is gone: Wordle tiles
   and Hangman's word and misses are plain text again.
-- **Card faces (2026-12-15):** from scale 2 `card_face` draws the rank top left in thin box-drawing strokes (`RANK`,
-  stretched by `strokes(ch, g)`) and the suit bottom right filled in braille dots (`dotted`, from the shapes in
+- **Card faces (2026-12-15):** big cards draw the rank top left in braille dots (`dotted_rank`, glyph strokes in
+  `GLYPH`, the user's style D from `mocks/ranks.py`; a card too small for it falls back to the thin `strokes` rank and
+  the plain suit symbol) and the suit bottom right filled in braille dots, both the same height (`dotted`, from the shapes in
   `suit_shape`: heart curve; spade = pointed upside-down heart on a wide flat foot; club = three lobes on the same foot;
   diamond = straight sides to four sharp tips). The user chose this as style C2 from `mocks/suits.py` (run it to compare);
   they disliked suits built from many small suit symbols and pixel-block text. The suit grows with the space beside the

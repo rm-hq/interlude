@@ -7,6 +7,7 @@ current game, .new restarts it, .off hides it.
 """
 import contextlib
 import json
+import math
 import os
 import random
 import re
@@ -126,13 +127,74 @@ def strokes(ch, g):
     return out
 
 
+def ellipse(cx, cy, rx, ry, n=20):
+    return [(cx + rx * math.cos(2 * math.pi * i / n), cy + ry * math.sin(2 * math.pi * i / n)) for i in range(n + 1)]
+
+
+GLYPH = {  # each rank as strokes in a unit box (x right, y down), drawn in braille dots like the suit
+    "A": [[(0.03, 1), (0.5, 0.02), (0.97, 1)], [(0.24, 0.64), (0.76, 0.64)]],
+    "K": [[(0.1, 0), (0.1, 1)], [(0.9, 0), (0.12, 0.58)], [(0.38, 0.4), (0.92, 1)]],
+    "Q": [ellipse(0.48, 0.47, 0.4, 0.44), [(0.55, 0.68), (0.95, 1)]],
+    "J": [[(0.3, 0.03), (0.95, 0.03)], [(0.72, 0.03), (0.72, 0.75), (0.58, 0.95), (0.3, 0.97), (0.08, 0.78)]],
+    "1": [[(0.1, 0.25), (0.75, 0.02), (0.75, 1)]],
+    "0": [ellipse(0.5, 0.5, 0.4, 0.47)],
+    "2": [[(0.1, 0.25), (0.25, 0.06), (0.5, 0.02), (0.78, 0.07), (0.9, 0.27), (0.82, 0.48), (0.08, 0.98), (0.95, 0.98)]],
+    "3": [[(0.1, 0.04), (0.88, 0.04), (0.45, 0.42), (0.75, 0.47), (0.93, 0.7), (0.8, 0.92), (0.5, 0.99), (0.1, 0.9)]],
+    "4": [[(0.72, 1), (0.72, 0.02), (0.05, 0.68), (0.97, 0.68)]],
+    "5": [[(0.9, 0.04), (0.18, 0.04), (0.12, 0.45), (0.5, 0.38), (0.85, 0.52), (0.92, 0.78), (0.7, 0.97), (0.35, 0.99),
+           (0.08, 0.88)]],
+    "6": [[(0.85, 0.05), (0.45, 0.06), (0.16, 0.32), (0.1, 0.68)], ellipse(0.5, 0.7, 0.4, 0.28)],
+    "7": [[(0.05, 0.04), (0.95, 0.04), (0.4, 1)]],
+    "8": [ellipse(0.5, 0.26, 0.32, 0.23), ellipse(0.5, 0.73, 0.4, 0.26)],
+    "9": [ellipse(0.5, 0.3, 0.4, 0.28), [(0.9, 0.32), (0.84, 0.7), (0.55, 0.96), (0.15, 0.96)]],
+}
+
+
+def near(px, py, path, thick):
+    """Whether the point is within `thick` of the polyline."""
+    for (x1, y1), (x2, y2) in zip(path, path[1:]):
+        dx, dy = x2 - x1, y2 - y1
+        t = max(0, min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy or 1)))
+        if math.hypot(px - x1 - t * dx, py - y1 - t * dy) <= thick:
+            return True
+    return False
+
+
+def glyph_width(ch, h):
+    """A rank glyph h rows tall is this many cells wide; a 1 is narrow."""
+    return max(2, round(h * 0.4)) if ch == "1" else round(h * 0.8)
+
+
+def dotted_rank(rank, h):
+    """The rank in braille dots, h rows tall, its glyphs one cell apart; strokes thicken as it grows."""
+    thick = 1.1 * h / 5
+
+    def glyph(ch):
+        w = glyph_width(ch, h)
+        dw, dh = w * 2, h * 4
+        paths = [[(x * (dw - 1), y * (dh - 1)) for x, y in path] for path in GLYPH[ch]]
+
+        def cell(c, r):
+            bits = sum(bit for dx, dy, bit in BRAILLE if any(near(2 * c + dx + 0.5, 4 * r + dy + 0.5, p, thick) for p in paths))
+            return chr(0x2800 + bits) if bits else " "
+
+        return ["".join(cell(c, r) for c in range(w)) for r in range(h)]
+
+    return [" ".join(rows) for rows in zip(*(glyph(ch) for ch in rank))]
+
+
 def card_face(rank, suit, W, H):
-    """A big card's face: the rank top left in thin strokes and the suit bottom right filled in braille dots, as big
-    as the space beside the rank allows (just its symbol when that is too narrow), red for hearts and diamonds."""
-    g = max(1, min((W - 10) // 2, H // 3))  # a "10" (2g+3 wide) and the suit (6 wide at least) side by side
-    rk = [" ".join(parts) for parts in zip(*(strokes(ch, g) for ch in rank))]
-    sh = min(H - 2, (W - len(rk[0]) - 1) * 5 // 6)  # cells are twice as tall as wide: 6 by 5 cells draws it square
-    st = dotted(suit, sh * 6 // 5, sh) if sh >= 5 else [suit]
+    """A big card's face: the rank top left and the suit bottom right, both in braille dots and as tall as each other,
+    as big as the card allows; red for hearts and diamonds. A card too small for that keeps the rank in thin strokes
+    and the plain suit symbol."""
+    for h in range(H - 2, 4, -1):  # cells are twice as tall as wide: a suit 6 by 5 cells draws square
+        wide = sum(glyph_width(ch, h) for ch in rank) + len(rank) - 1
+        if wide + 1 + h * 6 // 5 <= W:
+            rk, st = dotted_rank(rank, h), dotted(suit, h * 6 // 5, h)
+            break
+    else:
+        g = max(1, min((W - 10) // 2, H // 3))
+        rk, st = [" ".join(parts) for parts in zip(*(strokes(ch, g) for ch in rank))], [suit]
     face = []
     for r in range(H):
         left = rk[r] if r < len(rk) else " " * len(rk[0])
