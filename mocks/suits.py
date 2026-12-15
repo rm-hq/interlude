@@ -36,7 +36,7 @@ def foot(x, y, top, width):
 def inside_sharp(suit, x, y):
     """C2: the diamond's sides curve in to sharp tips; the spade and club stand on a wide foot."""
     if suit == "♦":
-        return (abs(x) / 0.9) ** 0.75 + abs(y) ** 0.75 <= 1
+        return abs(x) / 0.85 + abs(y) <= 1  # straight sides taper into all four tips without stray dots
     if suit == "♠":
         if foot(x, y, -0.3, 0.62):
             return True
