@@ -27,8 +27,29 @@ def inside(suit, x, y):
     return y < -0.1 and y > -1 and abs(x) < (-0.1 - y) * 0.45 + 0.07
 
 
-def bitmap(suit, w, h, outline=False):
-    px = [[inside(suit, (i + 0.5) / w * 2 - 1, 1 - (j + 0.5) / h * 2) for i in range(w)] for j in range(h)]
+def foot(x, y, top, width):
+    """A stem from y = top down to the bottom edge, flaring out to a wide, flat foot."""
+    t = (top - y) / (top + 1)
+    return top > y > -0.97 and abs(x) < 0.07 + width * t * t
+
+
+def inside_sharp(suit, x, y):
+    """C2: the diamond's sides curve in to sharp tips; the spade and club stand on a wide foot."""
+    if suit == "♦":
+        return (abs(x) / 0.9) ** 0.75 + abs(y) ** 0.75 <= 1
+    if suit == "♠":
+        if foot(x, y, -0.3, 0.62):
+            return True
+        X, Y = x * 1.2, (-y + 0.31) * 1.56  # a heart upside down, its point just inside the top
+        return y > -0.55 and (X * X + Y * Y - 1) ** 3 - X * X * Y ** 3 <= 0
+    if suit == "♣":
+        lobes = ((0, 0.5), (-0.5, 0.0), (0.5, 0.0))
+        return any((x - cx) ** 2 + (y - cy) ** 2 <= 0.37 ** 2 for cx, cy in lobes) or foot(x, y, 0.05, 0.62)
+    return inside(suit, x, y)
+
+
+def bitmap(suit, w, h, outline=False, shape=inside):
+    px = [[shape(suit, (i + 0.5) / w * 2 - 1, 1 - (j + 0.5) / h * 2) for i in range(w)] for j in range(h)]
     if not outline:
         return px
     on = lambda i, j: 0 <= i < w and 0 <= j < h and px[j][i]
@@ -36,8 +57,8 @@ def bitmap(suit, w, h, outline=False):
             for j in range(h)]
 
 
-def braille(suit, outline):
-    px = bitmap(suit, SW * 2, SH * 4, outline)
+def braille(suit, outline, shape=inside):
+    px = bitmap(suit, SW * 2, SH * 4, outline, shape)
     dots = ((0, 0, 0x1), (0, 1, 0x2), (0, 2, 0x4), (1, 0, 0x8), (1, 1, 0x10), (1, 2, 0x20), (0, 3, 0x40), (1, 3, 0x80))
     return ["".join(chr(0x2800 + sum(bit for dx, dy, bit in dots if px[r * 4 + dy][c * 2 + dx])) for c in range(SW))
             for r in range(SH)]
@@ -53,6 +74,7 @@ STYLES = {
     "A  lines (now)": lambda s: list(il.SUITS[s]),
     "B  dotted outline": lambda s: braille(s, True),
     "C  dotted, filled": lambda s: braille(s, False),
+    "C2 dotted, filled, sharper": lambda s: braille(s, False, inside_sharp),
     "D  solid shape": blocks,
     "E  one symbol, centred": None,
 }
