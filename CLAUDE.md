@@ -148,3 +148,19 @@ the band takes up to 43% of the terminal's height (see Scaling).
 - Testing in a tmux window running `claude` works (`tmux capture-pane -p -e`); back up and restore
   `~/.claude/interlude/state.json` around it, and clear the input box between typed commands.
 - Session cost ran to $125 in the first session; keep the next one lean.
+
+## Plugin layout and usability (2026-12-15)
+- Published as a plugin: `.claude-plugin/marketplace.json` lists `./mod`; `interlude.py` and the word lists now live in
+  `mod/` (tests add `mod/` to `sys.path`). `register.tsx` runs `/usr/bin/env python3 ${$.plugin.root}/interlude.py`
+  with a 5 s timeout and shows a one-line error. The hand-made install (settings hooks, statusline, CLAUDE_CODE_PLUGIN_DIRS)
+  still points at the old root `interlude.py` path: after merging, run `python3 mod/interlude.py unhook` and install the
+  plugin, or those hooks fail. `unhook` edits only interlude's entries and backs up first.
+- `turn.complete` folds the board away (`tuckAway`: dims 300 ms, then 8 steps of 100 ms bottom-up); the top line says
+  "game tucked away · any move brings it back" (`Focus.tucked`).
+- Space plays only `SPACE` commands (moves, `.!`, `.coach`, game names); `.new .off .mute .plain` need Enter.
+- Blackjack: `.?d` doubles mid-hand and deals after (`blackjack_key`, `ALIAS` words); `.?x` still works; `.new` mid-hand
+  asks first (`confirm_new`).
+- `.plain` (`state["plain"]`): the band shows `board_of` = the one-line `*_render` (Wordle spelled out by `wordle_plain`),
+  no animation frames. Meant for screen readers and terminals that draw ♠/▀ at the wrong width.
+- `locked()` holds `~/.claude/interlude/state.lock` (fcntl, Unix only) around every read-change-write.
+- The settings `prompt` hook only runs where the mod did not load: its first reply says the band needs 2.1.300+ (`told_nomod`).

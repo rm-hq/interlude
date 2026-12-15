@@ -1,0 +1,50 @@
+# interlude
+
+Small games to play in Claude Code while Claude works: **Wordle**, **Hangman** and **Blackjack**, drawn in a band
+above the prompt. You type dot-commands in the prompt box. They never reach Claude, and when Claude's reply lands the
+game folds itself away.
+
+<!-- GIF: a Wordle guess flipping in, then the board folding away as Claude replies -->
+
+## Install
+
+```
+/plugin marketplace add 17ronith/interlude
+/plugin install interlude@interlude
+```
+
+Needs Claude Code 2.1.300 or later (the mod API) and `python3` on your PATH, on macOS or Linux.
+Remove it with `/plugin uninstall interlude`.
+
+## Play
+
+| Command | What it does |
+|---|---|
+| `.wordle` `.hangman` `.blackjack` | open a game (each one is saved) |
+| `.?crane` | Wordle: guess a word |
+| `.?e` or `.?planet` | Hangman: guess a letter, or the whole word (a wrong word costs a life) |
+| `.?h` `.?s` `.?d` `.?p` `.?r` `.?i` | Blackjack: hit, stand, double (deal once the hand is over), split, surrender, insurance; `.?hit` and the other words work too |
+| `.coach` | Blackjack: the basic-strategy move and why, or your plays graded |
+| `.?` | the commands for the open game |
+| `.new` | a new word or hand (a Wordle or Hangman game left unfinished counts as a loss) |
+| `.plain` | text only, no animation: for screen readers, or terminals that draw ♠ or ▀ at the wrong width |
+| `.mute` `.off` | sound off and on; hide the game |
+
+A move followed by Space plays at once. `.new`, `.off`, `.mute` and `.plain` need Enter, since a real prompt can
+start with those words.
+
+Hangman keeps a score (+1 plus your lives left for a win, -3 for a loss). At 15 and 35 the words get harder.
+Wordle keeps your wins and streak.
+
+## Where things live
+
+- `mod/`: the plugin. `hooks/register.tsx` draws the band, and `interlude.py` holds the rules, the saved games and the animation frames.
+- Saved games: `~/.claude/interlude/state.json`.
+- Tests: `python3 test_interlude.py`.
+
+Installed it by hand before it was a plugin? After installing the plugin, run `python3 mod/interlude.py unhook`.
+It removes the old settings entries and backs up `settings.json` first.
+
+## License
+
+MIT. `mod/guesses.txt` is from the ENABLE word list (public domain).

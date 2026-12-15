@@ -5,6 +5,7 @@ The same commands work in every game: .wordle / .blackjack / .hangman pick a gam
 .?<move> plays, .! shows what has been used, .coach grades blackjack plays, .? lists the commands for the
 current game, .new restarts it, .off hides it.
 """
+import contextlib
 import json
 import os
 import random
@@ -13,12 +14,17 @@ import statistics
 import sys
 import time
 
+try:
+    import fcntl
+except ImportError:  # shortcut: no lock on Windows, two windows there can still lose a move
+    fcntl = None
+
 os.umask(0o077)
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.expanduser("~/.claude/interlude")
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")  # session ids become file names
 # Only these exact messages are taken from Claude; everything else passes through.
-COMMAND = re.compile(r"^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach)$", re.I)
+COMMAND = re.compile(r"^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach|plain)$", re.I)
 GAMES = ("wordle", "blackjack", "hangman")
 BET = 10
 OVER = "game over, .new for another"
@@ -255,6 +261,16 @@ def wordle_render(g):
         for guess in g["guesses"]
     ]
     return " ".join(["WORDLE", *rows, wordle_tail(g)])
+
+
+WORDS = {"g": "right", "y": "elsewhere", "x": "no"}
+
+
+def wordle_plain(g):
+    """The board as words, for a screen reader: each guess's letters with their marks spelled out."""
+    rows = [f"{guess.upper()}: " + ", ".join(f"{c.upper()} {WORDS[m]}" for c, m in zip(guess, wordle_score(guess, g["answer"])))
+            for guess in g["guesses"]]
+    return "\n".join(["WORDLE", *rows, wordle_tail(g)])
 
 
 def wordle_row(guess, answer, flipped=5, edge=None, dim=False):
@@ -652,13 +668,22 @@ def blackjack_next(g):
     blackjack_settle(g)
 
 
-MOVES = ".?h hit · .?s stand · .?x double · .?p split · .?r surrender · .?i insurance"
+MOVES = ".?h hit · .?s stand · .?d double · .?p split · .?r surrender · .?i insurance"
+ALIAS = {"hit": "h", "stand": "s", "double": "x", "split": "p", "surrender": "r", "insure": "i", "insurance": "i", "deal": "d"}
+
+
+def blackjack_key(g, arg):
+    """A move as the table keys it: words become letters; d doubles while a hand is live and deals once it is over
+    (x is the old key for double and still works)."""
+    arg = ALIAS.get(arg, arg)
+    return "x" if arg == "d" and not g["result"] else arg
 INSURANCE = ("Insurance pays 2:1, so it only pays off if the hole card is a 10 more than 1 time in 3. "
              "From one deck that's at best 16 in 49, just under. Don't take it.")
 
 
 def blackjack_move(g, arg):
     blackjack_upgrade(g)
+    arg = blackjack_key(g, arg)
     if g["result"]:
         if arg != "d":
             return "hand over, .?d to deal"
@@ -841,7 +866,8 @@ def coach(g):
     score = f"{right} of {len(graded)} by the book" + (f" · {hinted} hinted, not counted" if hinted else "")
     if not g["result"]:
         best = chart_play(g)
-        rows = [f"COACH {GOOD.format(f'▶ .?{best}  {PLAY[best]}')} · {situation(g)}", f"  {WHY.format(chart_why(g))}"]
+        key = "d" if best == "x" else best
+        rows = [f"COACH {GOOD.format(f'▶ .?{key}  {PLAY[best]}')} · {situation(g)}", f"  {WHY.format(chart_why(g))}"]
         if g.get("offer"):
             rows += [f"  {GOOD.format('no insurance')} · {WHY.format(INSURANCE)}"]
         return "\n".join(rows + ([f"  so far: {score}"] if g["log"] else []))
@@ -999,7 +1025,7 @@ def blackjack_inline(g, hands=None, dealer=None, hide=None, chips=None, footer=N
         blocks = [[a + " " * (width - len(visible(a))) + "   " + b.lstrip() for a, b in zip(*blocks)]]
     rows += [line for block in blocks for line in block]
     if not footer:
-        moves = ("\033[2m.?h hit · .?s stand" + (" · .?x double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
+        moves = ("\033[2m.?h hit · .?s stand" + (" · .?d double" if can_double(g) else "") + (" · .?p split" if can_split(g) else "")
                  + (" · .?r surrender" if can_surrender(g) else "") + (" · .?i insure" if g.get("offer") else ""))
         words = " / ".join(result_word(h["result"]) for h in g["hands"]) if over else ""
         footer = f"{words} · chips {chips} · .?d deal · .coach" if over else moves + PLAIN
@@ -1067,6 +1093,8 @@ def blackjack_frames(old, g, cmd):
     start = g["chips"] - g.get("won", 0) if g["result"] else g["chips"]
     if old:
         blackjack_upgrade(old)
+        if cmd.startswith("?"):
+            cmd = "?" + blackjack_key(old, cmd[1:])
     if cmd == "new" or (cmd == "blackjack" and not old) or (cmd == "?d" and old and old["result"]):
         player, dealer = g["hands"][0]["cards"], g["dealer"]
         live, kw = {**g, "result": ""}, {"chips": start, "footer": "dealing…"}
@@ -1175,14 +1203,14 @@ USED = {
 HELP = {
     "wordle": (".?crane", "guess a five-letter word", "letters used so far", "new word"),
     "hangman": (".?e", "guess a letter, or the whole word (a wrong word costs a life)", "letters used so far", "new word"),
-    "blackjack": (".?h .?s .?x .?p .?r .?i .?d", "hit, stand, double, split, surrender, insurance, deal the next hand", None,
+    "blackjack": (".?h .?s .?d .?p .?r .?i", "hit, stand, double (deal once a hand is over), split, surrender, insurance; or the words: .?hit .?stand .?double .?deal", None,
                   "new hand, the bet is lost"),
 }
 
 
 def help_text(name):
     move, does, used, new = HELP[name]
-    rows = [(move, does), *([(".coach", "the chart's next move, or your plays graded (Wizard of Odds basic strategy)")] if name == "blackjack" else []), *([(".!", used)] if used else []), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"),
+    rows = [(move, does), *([(".coach", "the chart's next move, or your plays graded (Wizard of Odds basic strategy)")] if name == "blackjack" else []), *([(".!", used)] if used else []), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"), (".plain", "text only, no animation: for screen readers or terminals that draw ♠ ▀ wrong"),
             (".wordle .blackjack .hangman", "switch game, each one is saved")]
     return "\n".join([f"{name.upper()} commands", *(f"{cmd}  {what}" for cmd, what in rows)])
 
@@ -1202,12 +1230,24 @@ def new_game(name, state):
     return {"answer": pick, "guesses": [], "stats": stats} if name == "wordle" else {"word": pick, "tried": "", "stats": stats}
 
 
+def board_of(state, name):
+    """The open game as the band shows it: drawn, or one plain line (`.plain`) for screen readers and terminals that
+    draw ♠ or ▀ at the wrong width."""
+    if not state.get("plain"):
+        return INLINE[name](state[name])
+    return wordle_plain(state[name]) if name == "wordle" else RENDER[name](state[name])
+
+
 def command(state, cmd):
     """Apply one dot-command (without the dot) to state and return the text to show in the chat."""
     cmd = cmd.lower()
     if cmd == "off":
         state["active"] = None
         return "game hidden"
+    if cmd == "plain":
+        state["plain"] = not state.get("plain")
+        return ("plain text on: no pictures or animation · .plain again to undo" if state["plain"] else "plain text off") + (
+            f"\n{board_of(state, state['active'])}" if state.get("active") else "")
     if cmd == "mute":
         state["mute"] = not state.get("mute")
         return "sound off, .mute turns it back on" if state["mute"] else "sound on"
@@ -1215,7 +1255,7 @@ def command(state, cmd):
         state["active"] = cmd
         if cmd not in state:
             state[cmd] = new_game(cmd, state)
-        return f"{cmd} on · .? lists commands\n{INLINE[cmd](state[cmd])}"
+        return f"{cmd} on · .? lists commands\n{board_of(state, cmd)}"
     name = state.get("active")
     if not name:
         return "pick a game: .wordle .blackjack .hangman"
@@ -1227,7 +1267,12 @@ def command(state, cmd):
         if name != "blackjack":
             return "the coach is for .blackjack"
         state[name]["hinted"] = not state[name]["result"]  # the next play was told, so it isn't graded
-        return f"{coach(state[name])}\n{INLINE[name](state[name])}"
+        return f"{coach(state[name])}\n{board_of(state, name)}"
+    if name == "blackjack" and cmd == "new" and not state[name]["result"] and not state[name].pop("confirm_new", False):
+        state[name]["confirm_new"] = True
+        return f"the {sum(h['bet'] for h in state[name]['hands'])} bet is lost · .new again to confirm\n{board_of(state, name)}"
+    if name == "blackjack":
+        state[name].pop("confirm_new", None)  # any other command cancels it
     if cmd == "new":
         reply = f"new {name}"
         if name != "blackjack" and not finish(state, name) and not state[name].get("counted"):
@@ -1239,7 +1284,7 @@ def command(state, cmd):
         note = finish(state, name)
         if note:
             reply = note if reply == "ok" else f"{note} · {reply}"
-    board = INLINE[name](state[name])
+    board = board_of(state, name)
     return board if reply == "ok" else f"{reply}\n{board}"
 
 
@@ -1272,12 +1317,22 @@ def pending_path(sid):
 
 # --- entry points ---
 
+@contextlib.contextmanager
+def locked():
+    """Hold the save while one command reads, changes and writes it, so two windows can't lose each other's moves."""
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    with open(f"{DATA}/state.lock", "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 def play(cmd, flash):
     """Apply one dot-command (without the dot) to the saved state and return the reply."""
     state = read_json(f"{DATA}/state.json") or {}
     reply = command(state, cmd)
     name = state.get("active")
-    board = INLINE[name](state[name]) if name else ""
+    board = board_of(state, name) if name else ""
     # The chat does not show replies while Claude is busy, so the statusline
     # repeats whatever is not already on the board for a few seconds.
     extra = reply[: len(reply) - len(board)].strip() if board and reply.endswith(board) else reply
@@ -1305,8 +1360,10 @@ def animate(before, after, cmd, reply):
         frames = wordle_miss_frames(new, cmd[1:])
     elif name == "wordle" and reply.split("\n", 1)[0].endswith("not in the word list"):
         frames = wordle_miss_frames(new, cmd[1:], "not in the word list")
-    elif name == "blackjack":
+    elif name == "blackjack" and not new.get("confirm_new"):
         frames = blackjack_frames(old, new, cmd)
+    if after.get("plain"):
+        frames = []  # the reply alone: nothing for a screen reader to read twenty times
     if after.get("mute"):
         frames = [[text, ms, None] for text, ms, _ in frames]
     return {"frames": [*frames, [reply, 0, None]]}
@@ -1318,9 +1375,11 @@ def mod():
     set_size(sys.argv[3:])
     match = COMMAND.match(sys.argv[2] if len(sys.argv) > 2 else "")
     if match:
-        before = read_json(f"{DATA}/state.json") or {}
-        reply = play(match.group(1), flash=False)  # the band shows the whole reply, nothing to flash
-        print(json.dumps(animate(before, read_json(f"{DATA}/state.json"), match.group(1).lower(), reply)))
+        with locked():
+            before = read_json(f"{DATA}/state.json") or {}
+            reply = play(match.group(1), flash=False)  # the band shows the whole reply, nothing to flash
+            after = read_json(f"{DATA}/state.json")
+        print(json.dumps(animate(before, after, match.group(1).lower(), reply)))
 
 
 def redraw():
@@ -1330,7 +1389,7 @@ def redraw():
     state = read_json(f"{DATA}/state.json") or {}
     name = state.get("active")
     if name:
-        print(INLINE[name](state[name]))
+        print(board_of(state, name))
 
 
 def estimate_cmd():
@@ -1350,9 +1409,10 @@ def add_kept(state, seconds, today):
 
 def kept_cmd():
     """The mod reports a turn of argv[2] seconds the user played through; prints today's minutes."""
-    state = read_json(f"{DATA}/state.json") or {}
-    minutes = add_kept(state, max(0.0, float(sys.argv[2])), time.strftime("%Y-%m-%d"))
-    write_json(f"{DATA}/state.json", state)
+    with locked():
+        state = read_json(f"{DATA}/state.json") or {}
+        minutes = add_kept(state, max(0.0, float(sys.argv[2])), time.strftime("%Y-%m-%d"))
+        write_json(f"{DATA}/state.json", state)
     print(minutes)
 
 
@@ -1361,7 +1421,13 @@ def prompt_hook():
     text, sid = data.get("prompt", "").strip(), data.get("session_id", "")
     match = COMMAND.match(text)
     if match:
-        reply = play(match.group(1), flash=True)
+        with locked():
+            reply = play(match.group(1), flash=True)
+            state = read_json(f"{DATA}/state.json") or {}
+            if not state.get("told_nomod"):  # this hook only runs where the mod did not load
+                state["told_nomod"] = True
+                write_json(f"{DATA}/state.json", state)
+                reply = "(no game band here: it needs Claude Code 2.1.300 or later; the status line shows the game)\n" + reply
         print(json.dumps({
             "decision": "block",
             # Claude Code draws block notices yellow; a colour reset per line undoes it for our text.

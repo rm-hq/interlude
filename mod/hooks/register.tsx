@@ -4,7 +4,9 @@ import type { Hook, Register, Timer } from 'claude-code'
 import type { Focus } from '../types'
 
 // Same pattern as COMMAND in interlude.py
-const COMMAND = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach)$/i
+const COMMAND = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach|plain)$/i
+// The commands Space plays at once
+const SPACE = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|coach)$/i
 // The colour codes interlude.py paints with; 0 resets
 const SGR = /\x1b\[([\d;]*)m/
 const FG: Record<string, string> = {
@@ -40,7 +42,7 @@ const focusLine = (f: Focus, hasBoard: boolean) => {
     return ''
   }
   if (f.doneAt) {
-    return hasBoard ? `✓ Claude replied, back to it${kept(f)}` : ''
+    return f.tucked ? `✓ Claude replied · game tucked away · any move brings it back${kept(f)}` : ''
   }
   const seconds = Math.round((f.now - f.startedAt) / 1000)
   const invite = hasBoard ? '' : ' · play while you wait: .wordle .hangman .blackjack'
@@ -67,6 +69,9 @@ const play = async ($: Engine, cmd: string) => {
   played ||= Boolean(f.startedAt && !f.doneAt)
   frameTimers.forEach(t => t.cancel())
   frameTimers = []
+  if (f.tucked) {
+    await update($, focus, g => ({ ...g, tucked: false }))
+  }
 
   if (failed || !out) {
     await update($, board, () => failed)
@@ -90,6 +95,24 @@ const play = async ($: Engine, cmd: string) => {
       frameTimers.push($.clock.after(at, () => void show()))
     }
     at += ms
+  }
+}
+
+// Claude replied: the board dims, then folds away from the bottom up, so the answer has the screen; ~1.1 s
+const tuckAway = async ($: Engine) => {
+  const text = await read($, board)
+  if (!text) {
+    return
+  }
+  frameTimers.forEach(t => t.cancel())
+  frameTimers = []
+  const rows = text.split('\n').map(row => `\x1b[2m${row.replace(/\x1b\[0m/g, '\x1b[0;2m')}\x1b[0m`)
+  await update($, focus, f => ({ ...f, tucked: true }))
+  await update($, board, () => rows.join('\n'))
+  const STEPS = 8
+  for (let s = 1; s <= STEPS; s++) {
+    const keep = Math.round((rows.length * (STEPS - s)) / STEPS)
+    frameTimers.push($.clock.after(300 + s * 100, () => void update($, board, () => rows.slice(0, keep).join('\n'))))
   }
 }
 
@@ -175,16 +198,18 @@ export const register: Register = on => {
     const f = await read($, focus)
     const { out } = played && f.startedAt ? await python($, ['kept', String((now - f.startedAt) / 1000)]) : { out: '' }
     await update($, focus, g => ({ ...g, now, doneAt: now, keptMinutes: out ? Number(out) || g.keptMinutes : g.keptMinutes }))
+    await tuckAway($)
 
     return next(e)
   })
 
-  // Space: a command followed by a space is played and never becomes a prompt
+  // Space: a move followed by a space is played and never becomes a prompt; .new .off .mute .plain need Enter,
+  // since a real prompt can start with those words
   on('prompt.edit', async ($, e, next) => {
     const draft = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
     const cmd = draft.slice(0, -1)
 
-    if (!draft.endsWith(' ') || !COMMAND.test(cmd)) {
+    if (!draft.endsWith(' ') || !SPACE.test(cmd)) {
       return next(e)
     }
 

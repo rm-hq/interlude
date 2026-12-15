@@ -159,13 +159,13 @@ assert il.command(state, "new") == "new wordle\n" + il.wordle_inline(state["word
 assert il.command(state, "new").startswith("new wordle · the last one counted as a loss") and state["stats"]["wordle"]["played"] == 2
 assert len(state["recent"]["wordle"]) == 3 and len(set(state["recent"]["wordle"])) == 3  # no answer twice in a row
 il.command(state, "?crane")
-for name, move in (("wordle", ".?crane"), ("hangman", ".?e"), ("blackjack", ".?h .?s .?x .?p .?r .?i .?d")):
+for name, move in (("wordle", ".?crane"), ("hangman", ".?e"), ("blackjack", ".?h .?s .?d .?p .?r .?i")):
     il.command(state, name)
     listing = il.command(state, "?").splitlines()
     assert listing[0] == f"{name.upper()} commands" and listing[1].startswith(move)
     coach = [".coach"] if name == "blackjack" else []
     used = [] if name == "blackjack" else [".!"]  # blackjack has no .!
-    assert [row.split()[0] for row in listing[2:]] == [*coach, *used, ".?", ".new", ".off", ".mute", ".wordle"]
+    assert [row.split()[0] for row in listing[2:]] == [*coach, *used, ".?", ".new", ".off", ".mute", ".plain", ".wordle"]
 assert il.command(state, "coach").startswith("COACH") and il.COMMAND.match(".coach")
 assert il.command(state, "!") == "no .! in blackjack"
 state["hangman"] = {"word": "planet", "tried": "az"}
@@ -187,6 +187,35 @@ il.command(s2, "new")
 assert s2["hangman"]["word"] in pools[1] and s2["hangman"]["stats"]["score"] == 21
 assert il.command(s2, "new").startswith("new hangman · the last one counted as a loss") and s2["stats"]["hangman"]["score"] == 18
 
+# clearer blackjack commands
+g = hand(["5♠", "6♦"], ["T♥", "7♣"], ["9♣"])
+assert il.blackjack_move(g, "d") == "ok" and g["hands"][0]["bet"] == 20 and g["result"]  # d doubles mid-hand
+assert il.blackjack_move(g, "deal") == "ok" and len(g["hands"][0]["cards"]) == 2  # and deals once it is over
+g = hand(["T♠", "2♦"], ["T♥", "7♣"], ["9♣"])
+assert il.blackjack_move(g, "hit") == "ok" and il.hand_value(g["hands"][0]["cards"]) == 21
+assert ".?d  double" in il.coach(hand(["5♠", "6♦"], ["6♥", "7♣"])) and ".?d double" in il.blackjack_inline(hand(["5♠", "6♦"], ["6♥", "7♣"]))
+s4 = {"active": "blackjack", "blackjack": hand(["T♠", "6♦"], ["T♥", "7♣"])}
+assert il.command(s4, "new").startswith("the 10 bet is lost · .new again to confirm") and s4["blackjack"]["hands"][0]["cards"] == ["T♠", "6♦"]
+assert il.animate({"active": "blackjack", "blackjack": hand(["T♠", "6♦"], ["T♥", "7♣"])}, s4, "new", "x")["frames"] == [["x", 0, None]]
+assert il.command(s4, "new").startswith("new blackjack") and "confirm_new" not in s4["blackjack"]
+
+# .plain: one line of text, no animation
+s5 = {"active": "wordle", "wordle": {"answer": "crane", "guesses": []}}
+assert il.command(s5, "plain").startswith("plain text on")
+assert il.command(s5, "?slate").splitlines()[1] == "SLATE: S no, L no, A right, T no, E right"
+assert il.animate({"active": "wordle", "wordle": {"answer": "crane", "guesses": []}}, s5, "?slate", "r")["frames"] == [["r", 0, None]]
+assert il.COMMAND.match(".plain") and il.command(s5, "plain").startswith("plain text off")
+
+# two windows at once: the lock keeps every write
+import subprocess
+home = tempfile.mkdtemp()
+script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mod", "interlude.py")
+procs = [subprocess.Popen([sys.executable, script, "kept", "1"], env={**os.environ, "HOME": home}, stdout=subprocess.DEVNULL) for _ in range(12)]
+for proc in procs:
+    proc.wait()
+with open(os.path.join(home, ".claude", "interlude", "state.json")) as f:
+    assert json.load(f)["kept"]["seconds"] == 12
+
 # estimate
 assert il.estimate(50) is None
 with open(f"{il.DATA}/turns.jsonl", "w") as f:
@@ -201,6 +230,8 @@ assert run(il.prompt_hook, {"session_id": "s1", "prompt": "fix the bug"}) == "" 
 assert il.read_json(il.pending_path("s1"))["estimate"] == 20
 assert "try .hangman" in run(il.statusline, {"session_id": "s1"})
 assert not os.path.exists(f"{il.DATA}/state.json")
+reply = json.loads(run(il.prompt_hook, {"session_id": "s1", "prompt": ".blackjack"}))
+assert reply["reason"].startswith(il.PLAIN + "(no game band here")  # said once, where the mod did not load
 reply = json.loads(run(il.prompt_hook, {"session_id": "s1", "prompt": ".blackjack"}))
 assert reply["decision"] == "block" and reply["reason"].startswith(il.PLAIN + "blackjack on")
 assert f"\n{il.PLAIN}═══════ BLACKJACK" in reply["reason"]  # every line starts with a colour reset
