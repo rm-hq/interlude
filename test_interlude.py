@@ -365,8 +365,9 @@ assert il.visible(il.blackjack_inline(hand(["T♠", "6♦"], ["T♥", "7♣"])).
 il.set_size([360, 96])
 big_card = il.cards_art(["T♠"])
 assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 6
-assert "10" not in "".join(big_card) and "█" in "".join(big_card)  # the rank and suit are drawn in block pixels, not text
-assert il.RED.format(il.font_lines("A", 1)[0])[:5] in "".join(il.cards_art(["A♥"]))  # red suits draw red
+assert "10" not in "".join(big_card) and "█" not in "".join(big_card) and "╭" in "".join(big_card)  # a stroked rank, no pixels
+assert "♠♠♠♠♠" in "".join(big_card) and "\033[91m╭" in "".join(il.cards_art(["A♥"]))  # the suit in pips; red suits draw red
+assert all(len(set(map(len, il.strokes(ch, g)))) == 1 and len(il.strokes(ch, g)) == 2 * g + 1 for ch in il.RANK for g in (1, 3))
 assert all(len(set(len(l) for l in il.font_lines(ch, 1))) == 1 for ch in il.FONT)  # every glyph is a clean block
 assert "█" in il.tile(il.TILE["g"], "a") and len(il.tile(il.TILE["g"], "a").split("\n")) == 2 * il.scale("wordle") - 1
 assert il.letter_size() == 2 and len(il.hangman_cells({"word": "planet", "tried": "p"}).split("\n")) == 5  # big letters

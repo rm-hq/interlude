@@ -67,7 +67,7 @@ def set_size(args):
         SCALES.clear()
 
 
-# A 3x5 pixel font (M, W and the suits 5 wide), drawn with half blocks: card ranks and suits, Wordle and Hangman letters.
+# A 3x5 pixel font (M and W 5 wide), drawn with half blocks: Wordle and Hangman letters.
 FONT = {
     "A": ".#.|#.#|###|#.#|#.#", "B": "##.|#.#|##.|#.#|##.", "C": ".##|#..|#..|#..|.##", "D": "##.|#.#|#.#|#.#|##.",
     "E": "###|#..|##.|#..|###", "F": "###|#..|##.|#..|#..", "G": ".##|#..|#.#|#.#|.##", "H": "#.#|#.#|###|#.#|#.#",
@@ -79,8 +79,6 @@ FONT = {
     "0": "###|#.#|#.#|#.#|###", "1": "#|#|#|#|#", "2": "##.|..#|.#.|#..|###", "3": "##.|..#|.#.|..#|##.",
     "4": "#.#|#.#|###|..#|..#", "5": "###|#..|##.|..#|##.", "6": ".##|#..|###|#.#|###", "7": "###|..#|.#.|.#.|.#.",
     "8": "###|#.#|###|#.#|###", "9": "###|#.#|###|..#|##.",
-    "♠": "..#..|.###.|#####|..#..|.###.", "♥": ".#.#.|#####|#####|.###.|..#..", "♦": "..#..|.###.|#####|.###.|..#..",
-    "♣": "..#..|#.#.#|#####|#.#.#|..#..",
     "_": "...|...|...|...|###", "✗": "#.#|#.#|.#.|#.#|#.#", "─": "...|...|###|...|...", " ": "...|...|...|...|...",
 }
 
@@ -95,10 +93,37 @@ def font_lines(text, g):
     return ["".join(CELL[pair] for pair in zip(px[r], px[r + 1])) for r in range(0, len(px), 2)]
 
 
+# Card ranks drawn in thin strokes, 3 rows tall; `strokes` stretches them.
+RANK = {
+    "A": ("╭─╮", "├─┤", "╵ ╵"), "2": ("╶─╮", "╭─╯", "╰─╴"), "3": ("╶─╮", "╶─┤", "╶─╯"), "4": ("╷ ╷", "╰─┤", "  ╵"),
+    "5": ("╭─╴", "╰─╮", "╶─╯"), "6": ("╭─╴", "├─╮", "╰─╯"), "7": ("╶─┐", "  │", "  ╵"), "8": ("╭─╮", "├─┤", "╰─╯"),
+    "9": ("╭─╮", "╰─┤", "╶─╯"), "1": ("╷", "│", "╵"), "0": ("╭─╮", "│ │", "╰─╯"), "J": ("  ╷", "  │", "╰─╯"),
+    "Q": ("╭─╮", "│ │", "╰─╳"), "K": ("│╭╯", "├┤ ", "│╰╮"),
+}
+RIGHT, DOWN = set("─╶╭╰├┌└"), set("│╷╭╮├┤┐┌")  # strokes that carry on to the right, and down
+PIPS = {  # each suit as a little cluster of its own symbol, 5 wide and 3 tall
+    "♠": ("..#..", ".###.", "#####"), "♥": ("##.##", ".###.", "..#.."),
+    "♦": ("..#..", ".###.", "..#.."), "♣": ("..#..", "##.##", "..#.."),
+}
+
+
+def strokes(ch, g):
+    """A rank glyph 2g+1 rows tall: each stroke reaching right or down is drawn g times longer."""
+    rows = [r[0] + ("─" if r[0] in RIGHT else " ") * (g - 1) + r[1:] for r in RANK[ch]]
+    out = []
+    for i, r in enumerate(rows):
+        out.append(r)
+        if i < len(rows) - 1:
+            out += ["".join("│" if c in DOWN else " " for c in r)] * (g - 1)
+    return out
+
+
 def card_face(rank, suit, W, H):
-    """A big card's face: the rank top left and the suit bottom right, both in block pixels, red for hearts and diamonds."""
-    g = max(1, (W - 1) // 10)  # a "10" and a suit are 5 pixels each: both fit side by side
-    rk, st = font_lines(rank, g), font_lines(suit, g)
+    """A big card's face: the rank top left in thin strokes and the suit bottom right as a cluster of pips, red for
+    hearts and diamonds."""
+    g = max(1, min((W - 4) // 7, H // 3))  # a "10" (2g+3 wide) and the pips (5g wide) side by side, the pips 3g tall
+    rk = [" ".join(parts) for parts in zip(*(strokes(ch, g) for ch in rank))]
+    st = ["".join((suit if c == "#" else " ") * g for c in row) for row in PIPS[suit] for _ in range(g)]
     face = []
     for r in range(H):
         left = rk[r] if r < len(rk) else " " * len(rk[0])
