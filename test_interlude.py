@@ -67,7 +67,12 @@ assert g["chips"] in (90, 115, 100)  # broke resets to 100 before the bet
 
 # hangman
 g = {"word": "planet", "tried": ""}
-assert il.hangman_move(g, "pl") == "one letter at a time, e.g. .?e"
+assert il.hangman_move(g, "pl") == "one letter, or the whole 6-letter word"
+assert il.hangman_move(g, "planes") == "PLANES is not it · one life gone" and il.hangman_lives(g) == 5
+assert il.hangman_move(g, "planes") == "already tried planes" and il.hangman_lives(g) == 5
+g = {"word": "planet", "tried": "a"}
+assert il.hangman_move(g, "planet") == "ok" and il.hangman_won(g) and g["tried"][-1] == "t"  # the whole word wins
+g = {"word": "planet", "tried": ""}
 for c in "planet":
     assert il.hangman_move(g, c) == "ok"
 assert il.hangman_won(g) and il.hangman_move(g, "z") == il.OVER
@@ -85,7 +90,7 @@ assert plain_lines(il.hangman_figure(0)[1:4]) == ["  │    ", "  │     ", "  
 assert plain_lines(il.hangman_figure(6)[1:4]) == ["  │   O", "  │  /|\\", "  │  / \\"]
 assert il.visible(il.hangman_figure(3)[2]) == "  │  /| "  # body parts arrive in order
 board = il.hangman_inline({"word": "planet", "tried": "pz"}).splitlines()
-assert plain_lines(board)[0] == "HANGMAN" and plain_lines(board)[-3:] == ["P _ _ _ _ _", "✗ Z", "5 lives · .?letter"]
+assert plain_lines(board)[0] == "HANGMAN" and plain_lines(board)[-3:] == ["P _ _ _ _ _", "✗ Z", "5 lives · .?letter or word · score 0 · level 1, 15 for the next"]
 assert il.WOOD.format("┌───┐") in board[1] and il.BODY.format("O") in il.hangman_figure(1)[1]  # wood and figure in colour
 assert il.LETTER.format("P") in board[-3] and il.RED.format("✗ Z") == board[-2] and board[-1].startswith("\033[92m")
 assert il.hangman_inline({"word": "planet", "tried": "zxqwv"}).splitlines()[-1].startswith("\033[91m")  # one life: red
@@ -122,10 +127,15 @@ assert il.command(state, "?slate") == "WORDLE\n" + il.wordle_row("slate", "crane
 assert il.wordle_row("slate", "crane").startswith(il.tile(il.TILE["x"], "s") + " ")  # letters sit on their tiles
 assert il.command(state, "!") == "in the word: A E\nnot in it: L S T\nuntried: " + " ".join("BCDFGHIJKMNOPQRUVWXYZ")
 assert state["wordle"]["guesses"] == ["slate"]  # .! and .? change nothing
-for _ in range(5):
-    il.command(state, "?slate")
+assert il.command(state, "?slate").startswith("already guessed SLATE") and len(state["wordle"]["guesses"]) == 1
+for word in ("plumb", "fight", "dowry", "bucks", "lingo"):
+    il.command(state, "?" + word)
 assert il.command(state, "?crane").startswith(il.OVER) and "answer CRANE" in il.wordle_render(state["wordle"])
-assert il.command(state, "new").startswith("new wordle") and state["wordle"]["guesses"] == []
+assert state["stats"]["wordle"] == {"played": 1, "won": 0, "streak": 0, "best": 0, "score": 0}  # counted once
+assert "won 0 of 1 · streak 0" in il.wordle_tail(state["wordle"])
+assert il.command(state, "new") == "new wordle\n" + il.wordle_inline(state["wordle"]) and state["wordle"]["guesses"] == []
+assert il.command(state, "new").startswith("new wordle · the last one counted as a loss") and state["stats"]["wordle"]["played"] == 2
+assert len(state["recent"]["wordle"]) == 3 and len(set(state["recent"]["wordle"])) == 3  # no answer twice in a row
 il.command(state, "?crane")
 for name, move in (("wordle", ".?crane"), ("hangman", ".?e"), ("blackjack", ".?h .?s .?x .?p .?d")):
     il.command(state, name)
@@ -141,6 +151,18 @@ assert il.command(state, "!").startswith("in the word: A\nnot in it: Z\nuntried:
 il.command(state, "hangman")
 assert state["active"] == "hangman" and len(state["wordle"]["guesses"]) == 1  # switching keeps the other game
 assert il.command(state, "off") == "game hidden" and state["active"] is None
+
+# hangman score and levels
+pools = [il.hangman_pool(score) for score in (0, 15, 35)]
+assert all(max(map(il.difficulty, a)) <= min(map(il.difficulty, b)) for a, b in zip(pools, pools[1:]))
+assert "jinx" in pools[2] and il.level(14) == 1 and il.level(15) == 2 and il.level(99) == 3
+s2 = {"active": "hangman", "hangman": {"word": "planet", "tried": "plane", "stats": {}},
+      "stats": {"hangman": {"played": 3, "won": 3, "streak": 3, "best": 3, "score": 14}}}
+assert il.command(s2, "?t").startswith("LEVEL 2 · harder words from here") and s2["stats"]["hangman"]["score"] == 21
+assert "score 21 · level 2, 35 for the next" in il.hangman_tail(s2["hangman"])
+il.command(s2, "new")
+assert s2["hangman"]["word"] in pools[1] and s2["hangman"]["stats"]["score"] == 21
+assert il.command(s2, "new").startswith("new hangman · the last one counted as a loss") and s2["stats"]["hangman"]["score"] == 18
 
 # estimate
 assert il.estimate(50) is None

@@ -155,8 +155,8 @@ def hjoin(blocks, gap=" "):
     return "\n".join(gap.join(parts) for parts in zip(*(b.split("\n") for b in blocks)))
 
 
-def words(lo, hi):
-    with open(f"{HERE}/words.txt") as f:
+def words(lo, hi, name="words"):
+    with open(f"{HERE}/{name}.txt") as f:
         return [w for w in f.read().split() if lo <= len(w) <= hi]
 
 
@@ -209,6 +209,8 @@ def wordle_move(g, arg):
         return OVER
     if len(arg) != 5:
         return "guess five letters, e.g. .?crane"
+    if arg in g["guesses"]:
+        return f"already guessed {arg.upper()}"
     if arg not in guessable():
         return f"{arg.upper()} is not in the word list"
     g["guesses"].append(arg)
@@ -238,10 +240,12 @@ def gap_tile():
 
 
 def wordle_tail(g):
+    s = g.get("stats")
+    record = f" · won {s['won']} of {s['played']} · streak {s['streak']}" if s and g.get("counted") else ""
     if wordle_solved(g):
-        return f"solved in {len(g['guesses'])} · .new"
+        return f"solved in {len(g['guesses'])} · .new{record}"
     if len(g["guesses"]) >= 6:
-        return f"answer {g['answer'].upper()} · .new"
+        return f"answer {g['answer'].upper()} · .new{record}"
     return f"{6 - len(g['guesses'])} left · .?guess"
 
 
@@ -328,7 +332,7 @@ def wordle_miss_frames(g, guess, why="five letters, e.g. .?crane"):
 # --- hangman ---
 
 def hangman_lives(g):
-    return 6 - sum(c not in g["word"] for c in g["tried"])
+    return 6 - sum(c not in g["word"] for c in g["tried"]) - len(g.get("wrong_words", []))
 
 
 def hangman_won(g):
@@ -338,8 +342,16 @@ def hangman_won(g):
 def hangman_move(g, arg):
     if hangman_won(g) or hangman_lives(g) <= 0:
         return OVER
+    if len(arg) == len(g["word"]) > 1:  # the whole word: right wins, wrong costs a life
+        if arg == g["word"]:
+            g["tried"] += "".join(dict.fromkeys(c for c in arg if c not in g["tried"]))
+            return "ok"
+        if arg in g.get("wrong_words", []):
+            return f"already tried {arg}"
+        g.setdefault("wrong_words", []).append(arg)
+        return f"{arg.upper()} is not it · one life gone"
     if len(arg) != 1:
-        return "one letter at a time, e.g. .?e"
+        return f"one letter, or the whole {len(g['word'])}-letter word"
     if arg in g["tried"]:
         return f"already tried {arg}"
     g["tried"] += arg
@@ -354,10 +366,10 @@ def hangman_letters(g):
 
 def hangman_tail(g):
     if hangman_won(g):
-        return "solved · .new"
+        return f"solved · .new · {hangman_score(g)}"
     if hangman_lives(g) <= 0:
-        return f"it was {g['word']} · .new"
-    return f"{hangman_lives(g)} lives · .?letter"
+        return f"it was {g['word']} · .new · {hangman_score(g)}"
+    return f"{hangman_lives(g)} lives · .?letter or word · {hangman_score(g)}"
 
 
 def hangman_render(g):
@@ -869,7 +881,7 @@ SAMPLE = {  # each game's tallest everyday boards: fitted once per size so a gam
                                             "at": 0, "dealer": ["Q♥", "7♣", "A♠"], "deck": [], "result": "bust", "won": 0, "log": []})],
     "wordle": lambda: [wordle_inline({"answer": "crane", "guesses": ["slate"] * 6}),
                        wordle_inline({"answer": "crane", "guesses": ["slate"] * 5 + ["crane"]})],
-    "hangman": lambda: [hangman_inline({"word": "planetary", "tried": "qxwvuz"})],
+    "hangman": lambda: [hangman_inline({"word": "planetary", "tried": "qxwvuz", "stats": {"score": 18}})],
 }
 
 
@@ -1041,6 +1053,64 @@ def blackjack_frames(old, g, cmd):
     return frames + (blackjack_settle_frames(g, start) if g["result"] else [])
 
 
+# --- stats and word pools ---
+
+LEVELS = (15, 35)  # the Hangman score that starts levels 2 and 3
+RARE = {**dict.fromkeys("jqxz", 3), **dict.fromkeys("kvwyfb", 1)}
+
+
+def level(score):
+    return 1 + sum(score >= t for t in LEVELS)
+
+
+def hangman_score(g):
+    score = g.get("stats", {}).get("score", 0)
+    lv = level(score)
+    return f"score {score} · level {lv}" + (f", {LEVELS[lv - 1]} for the next" if lv <= len(LEVELS) else "")
+
+
+def difficulty(word):
+    """Rarer letters and fewer different letters make a word harder to find one letter at a time."""
+    return sum(RARE.get(c, 0) for c in set(word)) + max(0, 8 - len(set(word)))
+
+
+def hangman_pool(score):
+    """The third of the Hangman words, sorted by difficulty, for the player's level."""
+    pool = sorted(set(words(6, 10)) | set(words(4, 10, "hard")), key=lambda w: (difficulty(w), w))
+    n, lv = len(pool) // 3, level(score)
+    return pool[(lv - 1) * n:lv * n if lv < 3 else None]
+
+
+def game_over(name, g):
+    return wordle_solved(g) or len(g["guesses"]) >= 6 if name == "wordle" else hangman_won(g) or hangman_lives(g) <= 0
+
+
+def record(state, name, won):
+    """Count the open Wordle or Hangman game once in the player's stats; returns a note when the level changes."""
+    g = state[name]
+    s = state.setdefault("stats", {}).setdefault(name, {"played": 0, "won": 0, "streak": 0, "best": 0, "score": 0})
+    before = level(s["score"])
+    s["played"] += 1
+    s["won"] += won
+    s["streak"] = s["streak"] + 1 if won else 0
+    s["best"] = max(s["best"], s["streak"])
+    if name == "hangman":
+        s["score"] = max(0, s["score"] + (1 + hangman_lives(g) if won else -3))
+    g["counted"], g["stats"] = True, dict(s)
+    after = level(s["score"])
+    if name != "hangman" or after == before:
+        return ""
+    return f"LEVEL {after} · harder words from here" if after > before else f"back to level {after} · easier words"
+
+
+def finish(state, name):
+    """Count a Wordle or Hangman game that just ended."""
+    g = state[name]
+    if name in ("wordle", "hangman") and not g.get("counted") and game_over(name, g):
+        return record(state, name, wordle_solved(g) if name == "wordle" else hangman_won(g))
+    return ""
+
+
 # --- commands ---
 
 MOVE = {"wordle": wordle_move, "hangman": hangman_move, "blackjack": blackjack_move}
@@ -1069,7 +1139,7 @@ USED = {
 # per game: example move, what a move does, what .! shows, what .new does
 HELP = {
     "wordle": (".?crane", "guess a five-letter word", "letters used so far", "new word"),
-    "hangman": (".?e", "guess one letter", "letters used so far", "new word"),
+    "hangman": (".?e", "guess a letter, or the whole word (a wrong word costs a life)", "letters used so far", "new word"),
     "blackjack": (".?h .?s .?x .?p .?d", "hit, stand, double, split, deal the next hand", "cards left and chips", "new hand, the bet is lost"),
 }
 
@@ -1081,14 +1151,19 @@ def help_text(name):
     return "\n".join([f"{name.upper()} commands", *(f"{cmd}  {what}" for cmd, what in rows)])
 
 
-def new_game(name, old):
-    if name == "wordle":
-        return {"answer": random.choice(words(5, 5)), "guesses": []}
-    if name == "hangman":
-        return {"word": random.choice(words(6, 10)), "tried": ""}
-    g = {"chips": (old or {}).get("chips", 100)}
-    blackjack_deal(g)
-    return g
+def new_game(name, state):
+    """A fresh game; Wordle and Hangman skip answers seen in the last half of their pool."""
+    if name == "blackjack":
+        old = state.get("blackjack") or {}
+        g = {"chips": old.get("chips", 100), "resets": old.get("resets", 0)}
+        blackjack_deal(g)
+        return g
+    stats = dict(state.get("stats", {}).get(name, {}))
+    pool = words(5, 5) if name == "wordle" else hangman_pool(stats.get("score", 0))
+    recent = state.setdefault("recent", {}).get(name, [])
+    pick = random.choice([w for w in pool if w not in recent] or pool)
+    state["recent"][name] = (recent + [pick])[-(len(pool) // 2):]
+    return {"answer": pick, "guesses": [], "stats": stats} if name == "wordle" else {"word": pick, "tried": "", "stats": stats}
 
 
 def command(state, cmd):
@@ -1103,7 +1178,7 @@ def command(state, cmd):
     if cmd in GAMES:
         state["active"] = cmd
         if cmd not in state:
-            state[cmd] = new_game(cmd, None)
+            state[cmd] = new_game(cmd, state)
         return f"{cmd} on · .? lists commands\n{INLINE[cmd](state[cmd])}"
     name = state.get("active")
     if not name:
@@ -1117,10 +1192,16 @@ def command(state, cmd):
             return "the coach is for .blackjack"
         return f"{coach(state[name])}\n{INLINE[name](state[name])}"
     if cmd == "new":
-        state[name] = new_game(name, state[name])
         reply = f"new {name}"
+        if name != "blackjack" and not finish(state, name) and not state[name].get("counted"):
+            record(state, name, False)
+            reply += " · the last one counted as a loss"
+        state[name] = new_game(name, state)
     else:
         reply = MOVE[name](state[name], cmd[1:])
+        note = finish(state, name)
+        if note:
+            reply = note if reply == "ok" else f"{note} · {reply}"
     board = INLINE[name](state[name])
     return board if reply == "ok" else f"{reply}\n{board}"
 
