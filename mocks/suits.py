@@ -7,6 +7,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import interlude as il  # noqa: E402
 
 W, H = 15, 7  # a card's face at scale 3
+LINES = {  # style A, the line drawings the cards used before C2
+    "♥": ("╭─╮╭─╮", "│ ╰╯ │", "╰╮  ╭╯", " ╰╮╭╯ ", "  ╰╯  "),
+    "♦": ("  ╱╲  ", " ╱  ╲ ", "╱    ╲", " ╲  ╱ ", "  ╲╱  "),
+    "♠": ("  ╱╲  ", " ╱  ╲ ", "╱    ╲", "╰─╮╭─╯", "  ╱╲  "),
+    "♣": (" ╭──╮ ", "╭┴╮╭┴╮", "╰─┤├─╯", "  ││  ", " ╱  ╲ "),
+}
 SW, SH = 6, 5  # the suit's box, in cells
 
 
@@ -71,7 +77,7 @@ def blocks(suit):
 
 
 STYLES = {
-    "A  lines (now)": lambda s: list(il.SUITS[s]),
+    "A  lines": lambda s: list(LINES[s]),
     "B  dotted outline": lambda s: braille(s, True),
     "C  dotted, filled": lambda s: braille(s, False),
     "C2 dotted, filled, sharper": lambda s: braille(s, False, inside_sharp),

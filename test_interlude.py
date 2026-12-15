@@ -451,8 +451,9 @@ il.set_size([360, 96])
 big_card = il.cards_art(["T♠"])
 assert len(big_card) == 2 * il.scale("blackjack") + 3 and len(big_card[0]) == 4 * il.scale("blackjack") + 6
 assert "10" not in "".join(big_card) and "█" not in "".join(big_card) and "╭" in "".join(big_card)  # a stroked rank, no pixels
-assert "╱    ╲" in "".join(big_card) and "♠" not in "".join(big_card) and "\033[91m╭" in "".join(il.cards_art(["A♥"]))  # a drawn suit, red ones red
-assert all(len(set(map(len, shape))) == 1 for shape in il.SUITS.values())
+assert any(0x2800 < ord(c) <= 0x28FF for c in "".join(big_card)) and "♠" not in "".join(big_card)  # the suit in braille dots
+assert "\033[91m╭" in "".join(il.cards_art(["A♥"]))  # red suits draw red
+assert all(len(set(map(len, il.dotted(s, 6, 5)))) == 1 and any(r.strip() for r in il.dotted(s, 6, 5)) for s in "♠♥♦♣")
 assert all(len(set(map(len, il.strokes(ch, g)))) == 1 and len(il.strokes(ch, g)) == 2 * g + 1 for ch in il.RANK for g in (1, 3))
 assert "█" not in il.tile(il.TILE["g"], "a") and "A" in il.tile(il.TILE["g"], "a")  # letters are text, not blocks
 assert len(il.tile(il.TILE["g"], "a").split("\n")) == 2 * il.scale("wordle") - 1

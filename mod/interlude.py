@@ -81,12 +81,38 @@ RANK = {
     "Q": ("╭─╮", "│ │", "╰─╳"), "K": ("│╭╯", "├┤ ", "│╰╮"),
 }
 RIGHT, DOWN = set("─╶╭╰├┌└"), set("│╷╭╮├┤┐┌")  # strokes that carry on to the right, and down
-SUITS = {  # each suit drawn in lines, 6 wide and 5 tall
-    "♥": ("╭─╮╭─╮", "│ ╰╯ │", "╰╮  ╭╯", " ╰╮╭╯ ", "  ╰╯  "),
-    "♦": ("  ╱╲  ", " ╱  ╲ ", "╱    ╲", " ╲  ╱ ", "  ╲╱  "),
-    "♠": ("  ╱╲  ", " ╱  ╲ ", "╱    ╲", "╰─╮╭─╯", "  ╱╲  "),
-    "♣": (" ╭──╮ ", "╭┴╮╭┴╮", "╰─┤├─╯", "  ││  ", " ╱  ╲ "),
-}
+def suit_shape(suit, x, y):
+    """Whether (x, y) in [-1, 1]² (y up) is inside the suit: a heart curve; a pointed heart upside down on a wide foot
+    (spade); three lobes on a wide foot (club); straight sides tapering to four tips (diamond)."""
+    def heart(X, Y):
+        return (X * X + Y * Y - 1) ** 3 - X * X * Y ** 3 <= 0
+
+    def foot(top):  # a stem from `top` down to the bottom edge, flaring out to a wide, flat foot
+        t = (top - y) / (top + 1)
+        return top > y > -0.97 and abs(x) < 0.07 + 0.62 * t * t
+
+    if suit == "♦":
+        return abs(x) / 0.85 + abs(y) <= 1
+    if suit == "♥":
+        return heart(x * 1.18, y * 1.2 + 0.15)
+    if suit == "♠":
+        return foot(-0.3) or (y > -0.55 and heart(x * 1.2, (-y + 0.31) * 1.56))
+    return any((x - cx) ** 2 + (y - cy) ** 2 <= 0.37 ** 2 for cx, cy in ((0, 0.5), (-0.5, 0), (0.5, 0))) or foot(0.05)
+
+
+BRAILLE = ((0, 0, 0x1), (0, 1, 0x2), (0, 2, 0x4), (1, 0, 0x8), (1, 1, 0x10), (1, 2, 0x20), (0, 3, 0x40), (1, 3, 0x80))
+
+
+def dotted(suit, w, h):
+    """The suit filled in braille dots, w by h cells, each cell 2 by 4 dots."""
+    def on(c, r, dx, dy):
+        return suit_shape(suit, (2 * c + dx + 0.5) / w - 1, 1 - (4 * r + dy + 0.5) / (2 * h))
+
+    def cell(c, r):
+        bits = sum(bit for dx, dy, bit in BRAILLE if on(c, r, dx, dy))
+        return chr(0x2800 + bits) if bits else " "
+
+    return ["".join(cell(c, r) for c in range(w)) for r in range(h)]
 
 
 def strokes(ch, g):
@@ -101,11 +127,12 @@ def strokes(ch, g):
 
 
 def card_face(rank, suit, W, H):
-    """A big card's face: the rank top left in thin strokes and the suit bottom right drawn in lines (just its
-    symbol when the card is too narrow for both), red for hearts and diamonds."""
-    g = max(1, min((W - 10) // 2, H // 3))  # a "10" (2g+3 wide) and the suit (6 wide) side by side
+    """A big card's face: the rank top left in thin strokes and the suit bottom right filled in braille dots, as big
+    as the space beside the rank allows (just its symbol when that is too narrow), red for hearts and diamonds."""
+    g = max(1, min((W - 10) // 2, H // 3))  # a "10" (2g+3 wide) and the suit (6 wide at least) side by side
     rk = [" ".join(parts) for parts in zip(*(strokes(ch, g) for ch in rank))]
-    st = list(SUITS[suit]) if len(rk[0]) + 7 <= W and H >= 5 else [suit]
+    sh = min(H - 2, (W - len(rk[0]) - 1) * 5 // 6)  # cells are twice as tall as wide: 6 by 5 cells draws it square
+    st = dotted(suit, sh * 6 // 5, sh) if sh >= 5 else [suit]
     face = []
     for r in range(H):
         left = rk[r] if r < len(rk) else " " * len(rk[0])
