@@ -4,7 +4,7 @@ Small games to play in Claude Code while Claude works: **Wordle**, **Hangman** a
 above the prompt. You type dot-commands in the prompt box. They never reach Claude, and when Claude's reply lands the
 game folds itself away.
 
-![Claude builds a weather CLI while a game of Wordle is solved in three guesses above the prompt; when Claude replies, the board folds away](docs/demo.gif)
+![While Claude builds a weather CLI, Wordle is solved in two guesses, Hangman in one miss, and Blackjack deals a natural; when Claude replies, the game folds away](docs/demo.gif)
 
 ## Install
 
