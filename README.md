@@ -13,8 +13,12 @@ game folds itself away.
 /plugin install interlude@rm-hq
 ```
 
-Needs Claude Code 2.1.300 or later (the mod API) and `python3` on your PATH, on macOS or Linux.
+Needs Claude Code 2.1.300 or later (the mod API) and `python3` on your PATH. Tested on macOS in Apple Terminal and
+tmux; Linux should work but is untested; Windows is not supported.
 Remove it with `/plugin uninstall interlude`.
+
+Interlude runs `python3` locally on your dot-commands and at the start and end of each turn. It makes no network
+requests and writes only to `~/.claude/interlude/`. See [SECURITY.md](SECURITY.md).
 
 ## Play
 
