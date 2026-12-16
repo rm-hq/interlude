@@ -1,7 +1,7 @@
 {
-  "name": "interlude",
+  "name": "rm-hq",
   "description": "Small terminal games to play while Claude works",
-  "owner": { "name": "Ronith Menneni" },
+  "owner": { "name": "Ronith Menneni", "url": "https://github.com/rm-hq" },
   "plugins": [
     {
       "name": "interlude",

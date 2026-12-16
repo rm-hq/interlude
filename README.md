@@ -9,8 +9,8 @@ game folds itself away.
 ## Install
 
 ```
-/plugin marketplace add 17ronith/interlude
-/plugin install interlude@interlude
+/plugin marketplace add rm-hq/interlude
+/plugin install interlude@rm-hq
 ```
 
 Needs Claude Code 2.1.300 or later (the mod API) and `python3` on your PATH, on macOS or Linux.

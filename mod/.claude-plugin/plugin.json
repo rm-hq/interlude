@@ -1,9 +1,10 @@
 {
   "name": "interlude",
+  "displayName": "Interlude",
   "version": "0.2.0",
   "description": "Wordle, Hangman and Blackjack in a band above the prompt, played with dot-commands while Claude works",
   "author": { "name": "Ronith Menneni" },
-  "homepage": "https://github.com/17ronith/interlude",
-  "license": "MIT",
+  "homepage": "https://github.com/rm-hq/interlude",
+  "repository": "https://github.com/rm-hq/interlude",  "license": "MIT",
   "types": "./types/index.d.ts"
 }
