@@ -4,7 +4,7 @@ import type { Hook, Register, Timer } from 'claude-code'
 import type { Focus } from '../types'
 
 // Same pattern as COMMAND in interlude.py
-const COMMAND = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach|plain)$/i
+const COMMAND = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach|plain|hide)$/i
 // The commands Space plays at once
 const SPACE = /^\.(\?[a-z]*|!|wordle|blackjack|hangman|coach)$/i
 // The colour codes interlude.py paints with; 0 resets
@@ -39,7 +39,7 @@ const kept = (f: Focus) => (f.keptMinutes ? ` · ${f.keptMinutes} min kept in se
 // The line above the board: Claude's progress while it works, a nudge back once it has replied
 const focusLine = (f: Focus, hasBoard: boolean) => {
   if (!f.startedAt) {
-    return ''
+    return f.tucked ? 'game tucked away · any move brings it back' : ''
   }
   if (f.doneAt) {
     return f.tucked ? `✓ Claude replied · game tucked away · any move brings it back${kept(f)}` : ''
@@ -64,6 +64,11 @@ let view = { columns: 0, rows: 0 }
 
 // interlude.py owns the rules, the saved games and the animation frames; the band shows them in turn
 const play = async ($: Engine, cmd: string) => {
+  if (/^\.hide$/i.test(cmd)) {
+    // the same fold as when Claude replies, on demand; the game stays open
+    await tuckAway($)
+    return
+  }
   const { failed, out } = await python($, ['mod', cmd, String(view.columns), String(view.rows)])
   const f = await read($, focus)
   played ||= Boolean(f.startedAt && !f.doneAt)

@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.expanduser("~/.claude/interlude")
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")  # session ids become file names
 # Only these exact messages are taken from Claude; everything else passes through.
-COMMAND = re.compile(r"^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach|plain)$", re.I)
+COMMAND = re.compile(r"^\.(\?[a-z]*|!|wordle|blackjack|hangman|new|off|mute|coach|plain|hide)$", re.I)
 GAMES = ("wordle", "blackjack", "hangman")
 BET = 10
 OVER = "game over, .new for another"
@@ -1255,7 +1255,7 @@ HELP = {
 
 def help_text(name):
     move, does, used, new = HELP[name]
-    rows = [(move, does), *([(".coach", "the chart's next move, or your plays graded (Wizard of Odds basic strategy)")] if name == "blackjack" else []), *([(".!", used)] if used else []), (".?", "this list"), (".new", new), (".off", "hide the game"), (".mute", "sound on/off"), (".plain", "text only, no animation: for screen readers or terminals that draw ♠ ▀ wrong"),
+    rows = [(move, does), *([(".coach", "the chart's next move, or your plays graded (Wizard of Odds basic strategy)")] if name == "blackjack" else []), *([(".!", used)] if used else []), (".?", "this list"), (".new", new), (".off", "hide the game"), (".hide", "fold the game away; any move brings it back"), (".mute", "sound on/off"), (".plain", "text only, no animation: for screen readers or terminals that draw ♠ ▀ wrong"),
             (".wordle .blackjack .hangman", "switch game, each one is saved")]
     return "\n".join([f"{name.upper()} commands", *(f"{cmd}  {what}" for cmd, what in rows)])
 
@@ -1286,7 +1286,7 @@ def board_of(state, name):
 def command(state, cmd):
     """Apply one dot-command (without the dot) to state and return the text to show in the chat."""
     cmd = cmd.lower()
-    if cmd == "off":
+    if cmd in ("off", "hide"):  # without the mod there is no band to fold: .hide hides
         state["active"] = None
         return "game hidden"
     if cmd == "plain":

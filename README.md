@@ -28,9 +28,9 @@ Remove it with `/plugin uninstall interlude`.
 | `.?` | the commands for the open game |
 | `.new` | a new word or hand (a Wordle or Hangman game left unfinished counts as a loss) |
 | `.plain` | text only, no animation: for screen readers, or terminals that draw ♠ or ▀ at the wrong width |
-| `.mute` `.off` | sound off and on; hide the game |
+| `.mute` `.off` `.hide` | sound off and on; hide the game; fold it away with the same animation as when Claude replies (any move brings it back) |
 
-A move followed by Space plays at once. `.new`, `.off`, `.mute` and `.plain` need Enter, since a real prompt can
+A move followed by Space plays at once. `.new`, `.off`, `.hide`, `.mute` and `.plain` need Enter, since a real prompt can
 start with those words.
 
 Hangman keeps a score (+1 plus your lives left for a win, -3 for a loss). At 15 and 35 the words get harder.

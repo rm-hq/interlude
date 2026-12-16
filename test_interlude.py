@@ -165,7 +165,7 @@ for name, move in (("wordle", ".?crane"), ("hangman", ".?e"), ("blackjack", ".?h
     assert listing[0] == f"{name.upper()} commands" and listing[1].startswith(move)
     coach = [".coach"] if name == "blackjack" else []
     used = [] if name == "blackjack" else [".!"]  # blackjack has no .!
-    assert [row.split()[0] for row in listing[2:]] == [*coach, *used, ".?", ".new", ".off", ".mute", ".plain", ".wordle"]
+    assert [row.split()[0] for row in listing[2:]] == [*coach, *used, ".?", ".new", ".off", ".hide", ".mute", ".plain", ".wordle"]
 assert il.command(state, "coach").startswith("COACH") and il.COMMAND.match(".coach")
 assert il.command(state, "!") == "no .! in blackjack"
 state["hangman"] = {"word": "planet", "tried": "az"}
@@ -530,3 +530,7 @@ il.write_json(fake, {"env": {"CLAUDE_CODE_PLUGIN_DIRS": "/x/interlude/mod", "KEE
 with contextlib.redirect_stdout(io.StringIO()):
     il.unhook(fake)
 assert il.read_json(fake) == {"env": {"KEEP": "1"}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "rtk hook claude"}]}]}}
+
+# .hide folds the band away (in the mod); without the mod it hides like .off
+s6 = {"active": "wordle", "wordle": {"answer": "crane", "guesses": []}}
+assert il.COMMAND.match(".hide") and il.command(s6, "hide") == "game hidden" and s6["active"] is None
