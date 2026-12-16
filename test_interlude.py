@@ -432,7 +432,7 @@ old_log = hand(["T♠", "9♦"], ["T♥", "7♣"])
 old_log.update(result="win", log=[["hard 19 vs 10", "h", "s"]])  # saved before reasons were kept
 assert il.coach(old_log).splitlines()[1].endswith("chart: stand")
 
-# every game scales to 43% of the terminal's height and fits its width
+# every game scales to 33% of the terminal's height and fits its width
 seen = {}
 for cols, rows in ((40, 16), (80, 24), (120, 40), (200, 60), (360, 96)):
     il.set_size([cols, rows])
@@ -476,7 +476,7 @@ assert "no .! in blackjack" in run(il.mod, {})
 il.SIZE = None  # back to the default size for the rest
 il.SCALES.clear()
 
-# real boards and every frame of their animations stay inside 43% and the width, small windows to large
+# real boards and every frame of their animations stay inside 33% and the width, small windows to large
 def all_frames():
     bust = hand(["T♠", "6♦"], ["T♥", "7♣"], ["5♣"])
     before = json.loads(json.dumps(bust))
@@ -498,7 +498,8 @@ for cols, rows in ((40, 16), (80, 24), (120, 40), (200, 60), (360, 96)):
     il.set_size([cols, rows])
     for frame in all_frames():
         lines = frame[0].splitlines()
-        assert len(lines) <= rows * il.BUDGET, (cols, rows, len(lines), il.visible(frame[0]))
+        # scale 0 is the floor: its split hand is 6 rows, more than 33% of a 16-row window
+        assert len(lines) <= max(rows * il.BUDGET, 6), (cols, rows, len(lines), il.visible(frame[0]))
         assert max(len(il.visible(line)) for line in lines[:-1]) <= cols, (cols, rows)
 il.set_size([360, 96])
 split = hand(["8♠", "8♦"], ["T♥", "7♣"], ["T♣", "3♠", "T♦"])

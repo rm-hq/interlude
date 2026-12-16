@@ -39,7 +39,7 @@ one-line boards for screen readers). Only exact matches of `COMMAND` in `interlu
 - **Enter:** a `prompt.submit` hook drops the command. Claude Code always prints "Prompt dropped by a hook: interlude";
   no mod API hides it, which is why Space exists. Dropped prompts never reach the model.
 - **Focus bar:** the band's top row shows turn progress against `interlude.py estimate`; `turn.complete` folds the board away.
-- **Scaling:** every board fits the terminal: the tallest everyday board takes at most `BUDGET` = 43% of the rows.
+- **Scaling:** every board fits the terminal: the tallest everyday board takes at most `BUDGET` = 33% of the rows (Claude Code shows about 37% above the prompt and hides the rest).
   `scale(game)` tries sizes 0–8 and keeps the largest that fits; the tests check every animation frame at
   40x16, 80x24, 120x40, 200x60 and 360x96. Widths count each character as one cell.
 - **Blackjack:** single deck, dealer stands on 17 and peeks, 3:2, double on first two cards, one split, late surrender,
