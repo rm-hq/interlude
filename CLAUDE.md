@@ -171,3 +171,14 @@ the band takes up to 43% of the terminal's height (see Scaling).
   no animation frames. Meant for screen readers and terminals that draw ♠/▀ at the wrong width.
 - `locked()` holds `~/.claude/interlude/state.lock` (fcntl, Unix only) around every read-change-write.
 - The settings `prompt` hook only runs where the mod did not load: its first reply says the band needs 2.1.300+ (`told_nomod`).
+
+## Does playing affect Claude's work? (checked 2026-12-16)
+- Dot-commands never reach the model: across 276 transcripts no `.?move` appears as a user message. A drop is stored
+  as a `system`/`informational` row ("Prompt dropped by a hook: interlude", 144 of them); in 2.1.308's code a
+  submission that yields only such rows sets `shouldQuery` false, so no request is made. The settings prompt hook prints
+  nothing for a normal prompt, so it adds no context.
+- Cost is time, not quality: the settings prompt hook takes ~150 ms per prompt and the stop hook ~130 ms (hand-made
+  installs only; the plugin has neither). The mod's estimate (~100 ms) no longer delays `turn.start`: it is fetched
+  after the turn begins.
+- The drop reason is `interlude`: Claude Code always prints "Prompt dropped by a hook: <reason>" and offers no silent
+  drop; patching its signed binary would not ship from GitHub. Space plays a move with no notice at all.

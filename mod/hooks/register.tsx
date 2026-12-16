@@ -174,9 +174,11 @@ export const register: Register = on => {
     }
 
     const now = await $.clock.now()
-    const { out } = await python($, ['estimate', String(e.text.length)])
     played = false
-    await update($, focus, f => ({ ...f, startedAt: now, now, estimate: Number(out) || 0, doneAt: 0 }))
+    await update($, focus, f => ({ ...f, startedAt: now, now, estimate: 0, doneAt: 0 }))
+    // The estimate only fills the progress bar, so Claude's turn never waits on python for it
+    void python($, ['estimate', String(e.text.length)]).then(({ out }) =>
+      update($, focus, f => (f.startedAt === now ? { ...f, estimate: Number(out) || 0 } : f)))
     tick?.cancel()
     // Each tick redraws the band, so the bar moves during long tool calls too
     tick = $.clock.every(1000, async () => {
@@ -230,7 +232,8 @@ export const register: Register = on => {
     clearBox = true
     await play($, cmd)
 
-    return { drop: '' }
+    // Claude Code always prints "Prompt dropped by a hook: <reason>"; the shortest reason that says what it was
+    return { drop: 'interlude' }
   })
 
   // The engine puts a dropped prompt back in the box; empty it again
